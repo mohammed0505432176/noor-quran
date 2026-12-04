@@ -151,6 +151,7 @@ function init() {
   import('./core/prayer.js').then(p => { p.startAdhanWatcher(); /* startAdhanWatcher already triggers refreshSchedule on cold start */ }).catch(() => {});
   import('./core/widget.js').then(w => w.updatePrayerWidget()).catch(() => {});
   import('./core/family.js').then(f => f.startFamilySync && f.startFamilySync()).catch(() => {});
+  import('./core/update-ui.js').then(u => u.autoCheckUpdate()).catch(() => {});
   const sp = document.getElementById('splash');
   if (sp) { const rm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches; setTimeout(() => { sp.classList.add('hide'); setTimeout(() => sp.remove(), 650); }, rm ? 500 : 1750); }
   if ('serviceWorker' in navigator && location.protocol === 'https:' && !window.Capacitor?.isNativePlatform?.()) {

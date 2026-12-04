@@ -3,6 +3,7 @@ import { S, save, updateSettings, exportData, importData, resetAll } from '../co
 import { esc, icon, toast, sheet, header, N } from '../ui.js';
 import { cloudStatus } from '../core/cloud.js';
 import { sync, onSyncState, startGoogle, signOut, pushNow, fetchAccount, hasGoogle } from '../core/sync.js';
+import { manualCheck } from '../core/update-ui.js';
 import { downloadMushaf, storedPages, clearOfflineMushaf, cacheSupported, PAGES } from '../core/mushaf-offline.js';
 
 const FALLBACK_RECITERS = [{ id: 'Alafasy_128kbps', name: 'مشاري العفاسي' }];
@@ -119,6 +120,7 @@ export default {
 
         <div class="card mt"><div class="section-title">عن التطبيق</div>
           <p><b>نور الحياة</b> <span class="muted small" dir="ltr">${typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : ''}</span></p>
+          <div class="row" style="align-items:center"><button class="btn sm" id="up-check">التحقق من التحديثات</button><span class="muted small" id="up-state" aria-live="polite"></span></div>
           <p class="muted small">نص المصحف: موسوعة القرآن الكريم quranenc.com عبر quran-json (CC BY 4.0).<br>التلاوات: everyayah.com.<br>التفسير: alquran.cloud.<br>المواقيت: مكتبة adhan.</p></div>`;
       bind();
     };
@@ -128,6 +130,7 @@ export default {
       q('#s-name').oninput = e => { S.profile.name = e.target.value.trim(); save(); };
       const setGoal = v => { const g = Math.max(1, Math.min(200, v)); updateSettings({ goal: g }); q('#g-val').textContent = N(g); };
       q('#sy-state').textContent = syText();
+      q('#up-check').onclick = () => manualCheck(q('#up-state'));
     let isG = false;
     fetchAccount().then(u => {
       isG = hasGoogle(u);

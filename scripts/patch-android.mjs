@@ -19,7 +19,8 @@ function read(file) {
   const file = p('app/src/main/AndroidManifest.xml');
   let xml = read(file);
   const perms = ['INTERNET', 'RECORD_AUDIO', 'MODIFY_AUDIO_SETTINGS', 'POST_NOTIFICATIONS', 'SCHEDULE_EXACT_ALARM', 'USE_EXACT_ALARM',
-    'RECEIVE_BOOT_COMPLETED', 'VIBRATE', 'WAKE_LOCK', 'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION'];
+    'RECEIVE_BOOT_COMPLETED', 'VIBRATE', 'WAKE_LOCK', 'ACCESS_COARSE_LOCATION', 'ACCESS_FINE_LOCATION',
+    'REQUEST_INSTALL_PACKAGES'];   // in-app update (NoorUpdatePlugin hands the downloaded APK to the system installer)
   if (!xml.includes('</manifest>')) fail('anchor </manifest> not found in AndroidManifest.xml');
   const missing = perms.filter((n) => !xml.includes('android:name="android.permission.' + n + '"'));
   let add = missing.map((n) => '    <uses-permission android:name="android.permission.' + n + '" />').join('\n');
@@ -153,17 +154,17 @@ function read(file) {
   else log('ic_stat_noor.xml unchanged');
 }
 
-// ---------- native plugins (NoorSpeech, NoorWidget) + prayer widget ----------
+// ---------- native plugins (NoorSpeech, NoorWidget, NoorUpdate) + prayer widget ----------
 {
   const dir = p('app/src/main/java/app/noor/quran');
   const main = resolve(dir, 'MainActivity.java');
-  for (const name of ['NoorSpeechPlugin.java', 'NoorWidgetPlugin.java', 'PrayerWidget.java']) {
+  for (const name of ['NoorSpeechPlugin.java', 'NoorWidgetPlugin.java', 'NoorUpdatePlugin.java', 'PrayerWidget.java']) {
     const src = read(resolve(root, 'scripts/android', name));
     const dst = resolve(dir, name);
     if (!existsSync(dst) || readFileSync(dst, 'utf8') !== src) { writeFileSync(dst, src); log('wrote ' + name); }
   }
   const act = read(main);
-  const plugins = ['NoorSpeechPlugin', 'NoorWidgetPlugin'];
+  const plugins = ['NoorSpeechPlugin', 'NoorWidgetPlugin', 'NoorUpdatePlugin'];
   if (!plugins.every((c) => act.includes('registerPlugin(' + c + '.class)')) || !act.includes('onNewIntent')) {
     if (!/class MainActivity extends BridgeActivity/.test(act)) fail('MainActivity anchor not found');
     // an onCreate we did not write (no NoorSpeech registration) means a hand-edited activity: do not clobber it
@@ -197,6 +198,21 @@ ${plugins.map((c) => '        registerPlugin(' + c + '.class);').join('\n')}
 }
 `);
     log('MainActivity: registered ' + plugins.join(', '));
+  }
+}
+
+// ---------- FileProvider path for the in-app update APK (cacheDir/updates) ----------
+{
+  // Capacitor declares <provider android:authorities="${applicationId}.fileprovider"> with res/xml/file_paths.xml
+  const man = read(p('app/src/main/AndroidManifest.xml'));
+  if (!man.includes('.fileprovider')) fail('Capacitor FileProvider not found in AndroidManifest.xml (needed by NoorUpdatePlugin)');
+  const file = p('app/src/main/res/xml/file_paths.xml');
+  let xml = read(file);
+  if (!xml.includes('name="noor_updates"')) {
+    if (!xml.includes('</paths>')) fail('anchor </paths> not found in file_paths.xml');
+    xml = xml.replace('</paths>', '    <cache-path name="noor_updates" path="updates/" />\n</paths>');
+    writeFileSync(file, xml);
+    log('file_paths.xml: added cache-path updates/');
   }
 }
 
