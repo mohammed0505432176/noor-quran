@@ -226,7 +226,6 @@ function loadFs() {
 }
 function saveFs(v) { try { localStorage.setItem(FS_KEY, String(v)); } catch (e) { /* ignore */ } }
 // pages always follow the reciter (no setting): the next page shows once the last word of the shown one is reached
-const SWIPE_TIP_KEY = 'noor.recite.swipeTip';
 const pad3 = n => String(n).padStart(3, '0');
 /** quran.com word-by-word audio (word index is 1-based within the ayah). */
 const wordAudioUrl = (s, a, w) => `https://audio.qurancdn.com/wbw/${pad3(s)}_${pad3(a)}_${pad3(w)}.mp3`;
@@ -1387,9 +1386,12 @@ export default {
           <div class="rc-msg" id="rc-msg"><span class="rc-status" id="rc-status">${auto ? 'جارٍ تشغيل الميكروفون…' : sard ? 'اضغط المايك واسرد من حفظك، وسأنبّهك بلطف عند الخطأ' : 'اضغط المايك واقرأ من أي موضع'}</span><div class="rc-hintnote" id="rc-hintnote" hidden></div><span class="rc-msg-detail" hidden></span><button class="rc-msg-act" id="rc-retry" type="button" hidden>${icon('repeat', 16)}<span>إعادة المحاولة</span></button><button class="rc-msg-act" id="rc-relock" type="button" hidden>${icon('repeat', 16)}<span>إعادة تحديد الموضع</span></button></div>
           <div class="rc-live" id="rc-live"></div>
           <div class="rc-tools">
-            ${tl('pkMenu', icon('eye', 22), 'تلميح', ' aria-haspopup="dialog" aria-label="تلميح"')}
-            <button class="rd-fab" id="rc-mic" type="button" aria-label="تشغيل الميكروفون"><span class="rd-fab-mic">${icon('mic', 30)}</span></button>
-            <button class="rc-tl" id="rc-mist" type="button">${ic('warn', 22)}<span>أخطاء</span><b class="rd-badge" id="rc-mistn" hidden></b></button>
+            <button class="rd-fab" id="rc-mic" type="button" aria-label="تشغيل الميكروفون"><span class="rd-fab-mic">${icon('mic', 32)}</span></button>
+            <div class="rc-tgroup">
+              <button class="rc-rb" id="rc-eye" type="button" aria-pressed="${!showText}" aria-label="إخفاء الآيات">${icon(showText ? 'eye' : 'eyeoff', 24)}</button>
+              <button class="rc-rb" id="pkMenu" type="button" aria-haspopup="dialog" aria-label="تلميح">${icon('spark', 24)}</button>
+              <button class="rc-rb rc-rb-txt" id="rc-mist" type="button" aria-label="أخطاء الجلسة"><span>أخطاء</span><b class="rd-badge" id="rc-mistn" hidden></b></button>
+            </div>
           </div>
         </div></div>
       </div>`;
@@ -1460,8 +1462,10 @@ export default {
       const setHidden = (on, quiet) => {
         showText = !on; saveFlag(TEXT_KEY, showText);
         rootEl.classList.toggle('rd-hidden', on); wrap.classList.toggle('shown', !on);
+        const eb = $('#rc-eye', el); if (eb) { eb.innerHTML = icon(on ? 'eyeoff' : 'eye', 24); eb.setAttribute('aria-pressed', String(on)); }
         if (!quiet) tell(on ? 'إخفاء الآيات: مفعّل' : 'إخفاء الآيات: متوقف');
       };
+      $('#rc-eye', el).onclick = () => setHidden(showText);
       $('#pkMenu', el).onclick = () => openHintMenu({
         rangeNote: 'ضمن السورة الجارية وصفحة العرض فقط',
         shown: () => showText, word: () => hint('word'), ayah: () => hint('ayah'), showAll: hintShowAll, hideAgain: hintHideAgain
@@ -1526,9 +1530,7 @@ export default {
         const t = e.changedTouches && e.changedTouches[0]; if (!t) return;
         const dx = t.clientX - swX, dy = t.clientY - swY;
         if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) goPage(dx > 0 ? 1 : -1);
-      }, { passive: true });
-      try { if (!localStorage.getItem(SWIPE_TIP_KEY)) { localStorage.setItem(SWIPE_TIP_KEY, '1'); setTimeout(() => { if (isLive()) tell('اسحب الصفحة يميناً أو يساراً للتنقل — وتنتقل وحدها مع قراءتك'); }, 1200); } } catch (e) { /* ignore */ }
-      $('#rc-gear', el).onclick = openControls;
+      }, { passive: true });      $('#rc-gear', el).onclick = openControls;
       sessCtl = {
         eye: { get: () => !showText, set: v => setHidden(!!v, true) },
         relock: doRelock
