@@ -175,7 +175,7 @@ const bindRetry = root => { retrySink = fn => { const b = root.querySelector('#r
 
 const ic = (n, size = 22) => XP[n] ? `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${XP[n]}</svg>` : icon(n, size);
 // taps that never hide / show the tools: buttons, bars, sheets, ayahs and words
-const RC_IGNORE = 'button,a,input,select,textarea,label,summary,[role="menu"],[role="dialog"],.sheet,.page-head,.rd-top,.rc-strip,.rc-dock,.rc-bottom,.rc-fix,.ayah,.word,.mq-w,.rc-aend,[data-s],[data-go],[data-act]';
+const RC_IGNORE = 'button,a,input,select,textarea,label,summary,[role="menu"],[role="dialog"],.sheet,.page-head,.rd-top,.rc-dock,.rc-bottom,.rc-fix,.ayah,.word,.mq-w,.rc-aend,[data-s],[data-go],[data-act]';
 /** Reserves the real height of the bottom bar: root gets `prop` (and --rd-bot-h) = the bar's height, so the stage's padding / the
  *  spacer always equal it and the last line never sits under it. Not updated while the tools are hidden (the page must not move). */
 function reserveBar(root, bar, prop) {
@@ -225,9 +225,8 @@ function loadFs() {
   return Math.max(FS_MIN, Math.min(FS_MAX, v));
 }
 function saveFs(v) { try { localStorage.setItem(FS_KEY, String(v)); } catch (e) { /* ignore */ } }
-const AUTO_PAGE_KEY = 'noor.recite.autoPage';
-function loadAutoPage() { try { return localStorage.getItem(AUTO_PAGE_KEY) !== '0'; } catch (e) { return true; } }
-function saveAutoPage(v) { try { localStorage.setItem(AUTO_PAGE_KEY, v ? '1' : '0'); } catch (e) { /* ignore */ } }
+// pages always follow the reciter (no setting): the next page shows once the last word of the shown one is reached
+const SWIPE_TIP_KEY = 'noor.recite.swipeTip';
 const pad3 = n => String(n).padStart(3, '0');
 /** quran.com word-by-word audio (word index is 1-based within the ayah). */
 const wordAudioUrl = (s, a, w) => `https://audio.qurancdn.com/wbw/${pad3(s)}_${pad3(a)}_${pad3(w)}.mp3`;
@@ -448,7 +447,6 @@ export default {
       const c = sessCtl || {};
       const sh = sheet(`<h3 class="mb">إعدادات التسميع</h3>
         ${c.fs ? `<div class="rc-opt"><span><b>حجم الخط</b></span><span class="rc-fsrow"><button class="btn ghost sm rc-fsb" type="button" data-fs="-1" aria-label="تصغير الخط">${icon('minus', 18)}</button><b id="rc-fsv" class="rc-fsv">${N(c.fs.get())}</b><button class="btn ghost sm rc-fsb" type="button" data-fs="1" aria-label="تكبير الخط">${icon('plus', 18)}</button></span></div>` : ''}
-        ${c.auto ? `<label class="rc-opt"><span><b>الانتقال التلقائي بين الصفحات</b><small id="rc-autonote"></small></span><input type="checkbox" id="rc-autoopt"></label>` : ''}
         ${c.eye ? `<label class="rc-opt"><span><b>إخفاء الآيات</b><small>تظهر الكلمة في مكانها عند قراءتها صحيحة</small></span><input type="checkbox" id="rc-eyeopt"></label>` : ''}
         ${c.relock ? `<div class="rc-opt"><span><b>إعادة تحديد الموضع</b><small>إن بدأت القراءة من موضع آخر في القرآن فاضغط ليبحث التطبيق عن موضعك من جديد</small></span><button class="btn ghost sm" type="button" id="rc-relockopt">تحديد</button></div>` : ''}
         ${row('sound', 'صوت التنبيه عند الخطأ')}
@@ -463,11 +461,6 @@ export default {
       ctlSheet = sh;
       sh.classList.add('rc-ctlsheet');
       if (c.fs) sh.querySelectorAll('[data-fs]').forEach(b => { b.onclick = () => { c.fs.set(c.fs.get() + 2 * (+b.dataset.fs)); const v = sh.querySelector('#rc-fsv'); if (v) v.textContent = N(c.fs.get()); }; });
-      if (c.auto) {
-        const ai = sh.querySelector('#rc-autoopt'), nt = sh.querySelector('#rc-autonote');
-        const sync = () => { ai.checked = c.auto.get(); nt.textContent = (c.auto.get() ? 'مفعّل — ' : 'متوقف — ') + 'تنتقل الصفحة فقط عند الوصول إلى آخر كلمة فيها، وليس وأنت في منتصف السطر'; };
-        sync(); ai.onchange = () => { c.auto.set(ai.checked); sync(); };
-      }
       if (c.eye) { const ei = sh.querySelector('#rc-eyeopt'); ei.checked = c.eye.get(); ei.onchange = () => { c.eye.set(ei.checked); ei.checked = c.eye.get(); }; }
       if (c.relock) { const rb = sh.querySelector('#rc-relockopt'); rb.onclick = () => { sh.close(); c.relock(); }; }
       sh.querySelectorAll('input[data-o]').forEach(i => { i.onchange = () => { opts[i.dataset.o] = i.checked; saveOpts(opts); }; });
@@ -1384,26 +1377,19 @@ export default {
       const hintPos = hasPg ? { surah: pageFirst(startPage).s, ayah: pageFirst(startPage).a } : pos0;
       const inkK = lsGet('noor.rd.ink', 'auto'), framed = lsGet('noor.rd.frame', '0') === '1';
       const metaHTML = p => `<span>صفحة ${N(p)}</span><i>|</i><span>جزء ${N(juzOfPage(p))}</span><i>|</i><span>حزب ${N(hizbNo(p))}</span>`;
-      const autoChip = on => `${icon(on ? 'check' : 'close', 16)}<span>انتقال تلقائي: <b>${on ? 'مفعّل' : 'متوقف'}</b></span>`;
       const tl = (id, ic2, label, extra = '') => `<button class="rc-tl" id="${id}" type="button"${extra}>${ic2}<span>${label}</span></button>`;
       el.innerHTML = `<div class="rd rc-rd${showText ? '' : ' rd-hidden'}${framed ? ' rd-framed' : ''} rd-ink-${['bright', 'warm'].includes(inkK) ? inkK : 'auto'}" id="rcrd">
         <div class="rd-top"><button class="rd-ic" id="rc-menu" aria-label="القائمة">${ic('menu')}</button>
-          <div class="rd-cardbox"><div class="rd-card"><div class="rd-card-main"><div class="rd-sname" id="rc-sname">${esc(pageNames(startPage))}</div><div class="rd-meta" id="rc-meta">${metaHTML(startPage)}</div></div></div></div>
+          <div class="rd-cardbox"><div class="rd-card"><div class="rd-card-main"><div class="rd-sname" id="rc-sname">${esc(pageNames(startPage))}</div><div class="rd-meta" id="rc-meta">${metaHTML(startPage)}</div><div class="rc-fcount" id="rc-count" aria-live="polite"></div></div></div></div>
           <button class="rd-ic" data-go="search" aria-label="بحث">${icon('search')}</button><button class="rd-ic" id="rc-gear" aria-label="إعدادات التسميع">${icon('gear', 22)}</button></div>
-        <div class="rc-strip">
-          <button class="rc-autochip${loadAutoPage() ? ' on' : ''}" id="rc-auto" type="button" role="switch" aria-checked="${loadAutoPage()}" title="تنتقل الصفحة عند الوصول إلى آخر كلمة فيها فقط">${autoChip(loadAutoPage())}</button>
-          <b class="small rc-fcount" id="rc-count"></b>
-        </div>
         <div class="rd-stage"><div class="mp-book rc-fwrap${showText ? ' shown' : ''}" id="rc-fwrap"></div></div>
         <div class="rd-bottom rc-bottom"><div class="rc-bottom-in">
           <div class="rc-msg" id="rc-msg"><span class="rc-status" id="rc-status">${auto ? 'جارٍ تشغيل الميكروفون…' : sard ? 'اضغط المايك واسرد من حفظك، وسأنبّهك بلطف عند الخطأ' : 'اضغط المايك واقرأ من أي موضع'}</span><div class="rc-hintnote" id="rc-hintnote" hidden></div><span class="rc-msg-detail" hidden></span><button class="rc-msg-act" id="rc-retry" type="button" hidden>${icon('repeat', 16)}<span>إعادة المحاولة</span></button><button class="rc-msg-act" id="rc-relock" type="button" hidden>${icon('repeat', 16)}<span>إعادة تحديد الموضع</span></button></div>
           <div class="rc-live" id="rc-live"></div>
           <div class="rc-tools">
-            <button class="rd-fab" id="rc-mic" type="button" aria-label="تشغيل الميكروفون"><span class="rd-fab-mic">${icon('mic', 30)}</span></button>
             ${tl('pkMenu', icon('eye', 22), 'تلميح', ' aria-haspopup="dialog" aria-label="تلميح"')}
+            <button class="rd-fab" id="rc-mic" type="button" aria-label="تشغيل الميكروفون"><span class="rd-fab-mic">${icon('mic', 30)}</span></button>
             <button class="rc-tl" id="rc-mist" type="button">${ic('warn', 22)}<span>أخطاء</span><b class="rd-badge" id="rc-mistn" hidden></b></button>
-            ${tl('rc-pgprev', icon('back', 22), 'السابقة', ' aria-label="الصفحة السابقة"')}
-            ${tl('rc-pgnext', `<span class="rc-flip">${icon('back', 22)}</span>`, 'التالية', ' aria-label="الصفحة التالية"')}
           </div>
         </div></div>
       </div>`;
@@ -1442,7 +1428,7 @@ export default {
       let page = null;                  // shown page: { p, mode:'madani'|'text', spans, base, prev, groups, ends, endSet, keys }
       let pageTok = 0, pageWant = 0, raf = 0, mdWarnedHere = false;
       // page turn (core/page-turn.js): the next page follows at the end of the shown one, never early, never back and forth
-      let pendingPage = 0, manualPage = false, autoPage = loadAutoPage(), lastTurnAt = 0, relockPending = false, locatingNow = false;
+      let pendingPage = 0, manualPage = false, lastTurnAt = 0, relockPending = false, locatingNow = false;
       const errSeen = new Set(), lastAyah = n => ayahCount(n);
       const lastWordIdx = () => { if (!page) return -1; for (let i = page.spans.length - 1; i >= 0; i--) if (!page.endSet.has(i)) return i; return -1; };
       const pageEnded = () => !!page && pageEndReached({ lastJ: page.lastJ, lastWordIdx: lastWordIdx(), curI: page.curNow, samplesHeld: pcmN - (page.frontierAt || 0) });
@@ -1451,7 +1437,7 @@ export default {
        *  silence produces no verdicts, and the hold rule needs the audio to keep coming). */
       function checkTurn() {
         if (pendingPage <= pageWant) { pendingPage = 0; return; }
-        if (pageAction({ shown: pageWant, target: pendingPage, ended: pageEnded(), manual: manualPage, auto: autoPage }) === 'turn' && turnCooldownOk(Date.now(), lastTurnAt)) turnTo(pendingPage);
+        if (pageAction({ shown: pageWant, target: pendingPage, ended: pageEnded(), manual: manualPage, auto: true }) === 'turn' && turnCooldownOk(Date.now(), lastTurnAt)) turnTo(pendingPage);
       }
       const turnTimer = setInterval(() => { if (isLive()) checkTurn(); else clearInterval(turnTimer); }, 300);
       /** The reader turns the pages by hand: the reciter's place waits until the reader is back on it. */
@@ -1526,22 +1512,24 @@ export default {
         } else tell('ابدأ القراءة أولاً');
       };
       relockB.onclick = doRelock;
-      $('#rc-pgprev', el).onclick = () => goPage(-1);
-      $('#rc-pgnext', el).onclick = () => goPage(1);
-      const autoB = $('#rc-auto', el);
-      // «مفعّل» / «متوقف»: icon + text, never colour only. The page turns only once the last word of the shown page is reached.
-      const setAuto = on => {
-        autoPage = !!on; saveAutoPage(autoPage); pendingPage = 0;
-        autoB.classList.toggle('on', autoPage); autoB.setAttribute('aria-checked', String(autoPage));
-        autoB.innerHTML = autoChip(autoPage);
-      };
-      autoB.onclick = () => {
-        setAuto(!autoPage);
-        tell(autoPage ? 'الانتقال التلقائي مفعّل — تنتقل الصفحة عند الوصول إلى آخر كلمة فيها' : 'الانتقال التلقائي متوقف — استخدم «السابقة» و«التالية» للتنقل');
-      };
+      // pages turn by a horizontal swipe on the page (like the mushaf): finger to the right = next page, to the left = previous.
+      // A swipe leaves the reciter's place: the pages follow the voice again once the reader is back on that page.
+      const stageEl = $('.rd-stage', el);
+      let swX = 0, swY = 0, swOn = false;
+      stageEl.addEventListener('touchstart', e => {
+        const t = e.touches && e.touches[0];
+        swOn = !!(t && e.touches.length === 1 && !mSheet && !ctlSheet);
+        if (swOn) { swX = t.clientX; swY = t.clientY; }
+      }, { passive: true });
+      stageEl.addEventListener('touchend', e => {
+        if (!swOn) return; swOn = false;
+        const t = e.changedTouches && e.changedTouches[0]; if (!t) return;
+        const dx = t.clientX - swX, dy = t.clientY - swY;
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) goPage(dx > 0 ? 1 : -1);
+      }, { passive: true });
+      try { if (!localStorage.getItem(SWIPE_TIP_KEY)) { localStorage.setItem(SWIPE_TIP_KEY, '1'); setTimeout(() => { if (isLive()) tell('اسحب الصفحة يميناً أو يساراً للتنقل — وتنتقل وحدها مع قراءتك'); }, 1200); } } catch (e) { /* ignore */ }
       $('#rc-gear', el).onclick = openControls;
       sessCtl = {
-        auto: { get: () => autoPage, set: setAuto },
         eye: { get: () => !showText, set: v => setHidden(!!v, true) },
         relock: doRelock
       };
@@ -1711,7 +1699,7 @@ export default {
         if (first) setStatus(listenText());
         if (!page || first) { pendingPage = 0; if (p !== pageWant) showPage(p, ''); return; }
         if (manualPage && p === pageWant) manualPage = false;   // back on the reciter's page: following again
-        const act = pageAction({ shown: pageWant, target: p, ended: pageEnded(), manual: manualPage, auto: autoPage });
+        const act = pageAction({ shown: pageWant, target: p, ended: pageEnded(), manual: manualPage, auto: true });
         if (act === 'turn') { if (turnCooldownOk(Date.now(), lastTurnAt)) turnTo(p); else if (p > pageWant) pendingPage = p; }
         else if (act === 'wait') pendingPage = p;
       }
