@@ -37,3 +37,9 @@ test('verify() removes a made-up ayah, flags an unsourced hadith and drops dangl
   assert.ok(!v.text.includes('يحب كل من صلى'));
   assert.ok(!v.text.includes('[ح7]'));
 });
+
+test('verify() accepts a faithful quote with reordered words, still flags an invented one', async () => {
+  const v = await g.verify('«احشدوا فإني سأقرأ عليكم ثلث القرآن قال رسول الله» و«من قال هذا الذكر بنى الله له قصرا في الجنة»', src);
+  assert.equal(v.flagged, 1);
+  assert.ok(v.text.indexOf('⚠️') > v.text.indexOf('قصرا'));
+});

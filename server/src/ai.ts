@@ -102,7 +102,7 @@ async function geminiGenerate(mode: "fast" | "smart" | "audio", payload: any, bu
         if (!r.ok) {
           const t = await r.text().catch(() => "");
           if (r.status === 400 && attempt === 0 && /thinking/i.test(t)) continue; // model rejects thinkingConfig: retry once without it
-          coolFor("gem:" + m, r.status === 429 ? 60_000 : r.status === 404 ? 6 * 3600_000 : 20_000); break;
+          coolFor("gem:" + m, r.status === 429 ? 60_000 : r.status === 404 ? 6 * 3600_000 : r.status === 503 ? 300_000 : 20_000); break; // 503 = overloaded model: skip it for a while
         }
         const d = await r.json();
         const text = (d?.candidates?.[0]?.content?.parts ?? []).filter((p: any) => !p.thought).map((p: any) => p.text ?? "").join("").trim();
@@ -317,12 +317,18 @@ export async function chat(body: any, ground?: Grounding) {
   };
   type Models = string[] | (() => Promise<string[]>);
   const specs: [string, string, Models, Record<string, string>, string, boolean][] = [
-    ["groq", GROQ_BASE, list("GROQ_CHAT_MODELS", ["openai/gpt-oss-120b", "llama-3.3-70b-versatile", "qwen/qwen3-32b"]), {}, GROQ_KEY, true],
+    // model catalogs change often (retired / no longer free models): discover what each account serves now, newest first;
+    // a *_CHAT_MODELS env var pins an explicit list. Each Groq model has its own per-minute token quota.
+    ["groq", GROQ_BASE, () => env("GROQ_CHAT_MODELS") ? Promise.resolve(list("GROQ_CHAT_MODELS", [])) : discover("groq", GROQ_BASE, GROQ_KEY,
+      [/^openai\/gpt-oss-120b$/, /qwen3/i, /llama-4-maverick|llama-3\.3-70b/i],
+      ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"]), {}, GROQ_KEY, true],
     ["cerebras", CEREBRAS_BASE, list("CEREBRAS_CHAT_MODELS", ["gpt-oss-120b", "llama-3.3-70b", "qwen-3-32b"]), {}, CEREBRAS_KEY, true],
     ["nvidia", NVIDIA_BASE, () => env("NVIDIA_CHAT_MODELS") ? Promise.resolve(list("NVIDIA_CHAT_MODELS", [])) : discover("nvidia", NVIDIA_BASE, NVIDIA_KEY,
-      [/deepseek-v3/i, /qwen3/i, /kimi-k2/i, /llama-4-maverick|llama-3\.3-70b/i, /gemma-?4|gemma-3-27b/i],
-      ["deepseek-ai/deepseek-v3.1", "qwen/qwen3-235b-a22b", "meta/llama-3.3-70b-instruct"]), {}, NVIDIA_KEY, true],
-    ["openrouter", OPENROUTER_BASE, list("OPENROUTER_CHAT_MODELS", ["openai/gpt-oss-120b:free", "deepseek/deepseek-chat-v3.1:free", "meta-llama/llama-3.3-70b-instruct:free"]),
+      [/glm-5/i, /kimi-k/i, /deepseek-v[3-9]/i, /qwen3/i, /llama-4-maverick/i],
+      ["z-ai/glm-5.3-flash", "moonshotai/kimi-k3.1-pro"]), {}, NVIDIA_KEY, true],
+    ["openrouter", OPENROUTER_BASE, () => env("OPENROUTER_CHAT_MODELS") ? Promise.resolve(list("OPENROUTER_CHAT_MODELS", [])) : discover("openrouter", OPENROUTER_BASE, OPENROUTER_KEY,
+      [/nemotron-3-ultra.*:free$/i, /gemma-4-31b.*:free$/i, /deepseek.*:free$/i, /qwen3.*:free$/i, /llama.*70b.*:free$/i],
+      ["nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free"]),
       { "HTTP-Referer": "https://github.com/mohammed0505432176/noor-quran", "X-Title": "Noor Quran" }, OPENROUTER_KEY, true],
     ["mistral", MISTRAL_BASE, list("MISTRAL_CHAT_MODELS", ["mistral-medium-latest", "mistral-small-latest"]), {}, MISTRAL_KEY, true],
     ["cloudflare", CF_BASE + "/v1", list("CLOUDFLARE_CHAT_MODELS", ["@cf/meta/llama-3.3-70b-instruct-fp8-fast", "@cf/meta/llama-4-scout-17b-16e-instruct"]), {}, CF_KEY, false],
@@ -338,7 +344,8 @@ export async function chat(body: any, ground?: Grounding) {
   });
   const gem: Att = { id: "gemini", plain: () => geminiGenerate(mode, gpayload, pb), stream: (st, emit) => streamGemini(mode, gpayload, pb, st, emit) };
   const poll: Att = { id: "pollinations", plain: () => pollinations(messages), stream: one(() => pollinations(messages)) };
-  const order: Att[] = mode === "fast" ? [comp[0], gem, ...comp.slice(1), poll] : [gem, comp[0], ...comp.slice(1), poll];
+  // Groq answers in about a second and stays up; the newest Gemini models are often overloaded (503) or slow, so they come second
+  const order: Att[] = [comp[0], gem, ...comp.slice(1), poll];
 
   if (body.stream === true) {
     const enc = new TextEncoder();
