@@ -331,18 +331,15 @@
 /* ---- free recitation (.rc-rd): the bar holds only what is needed ---- */
 .rc-rd .rc-bottom { padding: 10px 12px calc(var(--safe-b) + 8px); background: var(--bg); box-shadow: 0 -1px 0 var(--hairline); pointer-events: auto; gap: 0; }
 .rc-rd .rc-bottom-in { box-sizing: border-box; width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.rc-rd .rc-tools { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 4px; pointer-events: auto; }
-.rc-rd .rc-tools .rd-fab { position: relative; inset: auto; z-index: auto; flex: 0 0 60px; width: 60px; height: 60px; min-width: 60px; margin: 0; }
-.rc-rd .rc-strip { box-sizing: border-box; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 2px 14px; }
-.rc-autochip {
-  min-height: 44px; display: inline-flex; align-items: center; gap: 6px; padding: 0 14px; border-radius: 999px; font: 600 .8rem var(--font-ui); white-space: nowrap;
-  color: var(--muted); background: var(--card-2); box-shadow: inset 0 0 0 1px var(--line);
-}
-.rc-autochip b { font-weight: 800; }
-.rc-autochip.on { color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--ok); }
-.rc-autochip.on svg { color: var(--ok); }
-.rc-autochip:not(.on) svg { color: var(--bad); }
-.rc-rd .rc-fcount { color: var(--gold-2); }
+/* three tools, the mic in the middle: hint · mic · mistakes. Pages turn by swiping the page itself. */
+.rc-rd .rc-tools { flex: 1 0 100%; width: 100%; max-width: 340px; margin: 0 auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; pointer-events: auto; }
+.rc-rd .rc-tools > .rc-tl:first-child { justify-self: start; }
+.rc-rd .rc-tools > .rc-tl:last-child { justify-self: end; }
+.rc-rd .rc-tools .rd-fab { position: relative; inset: auto; z-index: auto; width: 68px; height: 68px; min-width: 68px; margin: 0; }
+.rc-rd .rc-tools .rd-fab svg { width: 32px; height: 32px; }
+.rc-rd .rc-fcount { margin-top: 2px; font: 700 .74rem var(--font-ui); color: var(--gold-2); }
+.rc-rd .rc-fcount:empty { display: none; }
+.rc-rd .rd-stage { touch-action: pan-y; }
 /* the page never goes under the bar: the stage reserves the bar's real height (measured by JS into --rd-bot-h) */
 .rc-rd .rd-stage { padding-bottom: calc(var(--rd-bot-h) + 12px); }
 
@@ -389,8 +386,8 @@
 .rc-ctlsheet { max-height: 88dvh; overflow-y: auto; overscroll-behavior: contain; }
 
 /* ---- tap-to-hide tools (class set by core/chrome-toggle.js on the recite root). Space stays reserved: the page never moves. ---- */
-.rc-rd .rd-top, .rc-rd .rc-strip, .rc-root .page-head, .rc-root .rc-sub { transition: opacity .18s ease; }
-.rc-rd.chrome-off .rd-top, .rc-rd.chrome-off .rc-strip, .rc-root.chrome-off .page-head, .rc-root.chrome-off .rc-sub { opacity: 0; visibility: hidden; pointer-events: none; }
+.rc-rd .rd-top, .rc-root .page-head, .rc-root .rc-sub { transition: opacity .18s ease; }
+.rc-rd.chrome-off .rd-top, .rc-root.chrome-off .page-head, .rc-root.chrome-off .rc-sub { opacity: 0; visibility: hidden; pointer-events: none; }
 .rc-rd.chrome-off .rc-tools, .rc-root.chrome-off .rc-dock-row, .rc-root.chrome-off .rc-prog { display: none; }
 /* the reader's own `.rd.chrome-off` rules (reader.css) would slide the whole bottom bar away: here the message + recording rows stay */
 .rc-rd.chrome-off .rd-bottom.rc-bottom { transform: none; opacity: 1; visibility: visible; pointer-events: auto; transition: none; }
@@ -403,7 +400,7 @@
   .rc-rd .rc-bottom-in, .rc-dock { flex-wrap: nowrap; }
   .rc-msg { flex: 1 1 0; width: auto; min-width: 96px; order: 3; }
   .rc-live { flex: 0 0 auto; width: auto; order: 2; }
-  .rc-rd .rc-tools { flex: 0 0 auto; width: auto; gap: 6px; order: 1; }
+  .rc-rd .rc-tools { flex: 0 0 auto; width: auto; margin: 0; gap: 6px; order: 1; }
   .rc-rd .rc-tools .rc-tl { flex-basis: 52px; width: 52px; }
   .rc-rd .rc-tools .rd-fab { flex-basis: 56px; width: 56px; height: 56px; min-width: 56px; }
   .rc-dock { max-width: 860px; }
@@ -415,7 +412,7 @@
   .rc-fix { flex-wrap: nowrap; }
 }
 @media (min-width: 420px) { .rc-rd .rc-tools { justify-content: center; gap: 10px; } }
-@media (prefers-reduced-motion: reduce) { .rc-dot { animation: none; } .rc-rd .rd-top, .rc-rd .rc-strip, .rc-root .page-head { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rc-dot { animation: none; } .rc-rd .rd-top, .rc-root .page-head { transition: none; } }
 
 /* ===== setup: one primary action, options in a bottom sheet ===== */
 .rc-primary { display: flex; flex-direction: column; align-items: stretch; gap: 6px; text-align: center; }
