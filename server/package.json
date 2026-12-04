@@ -3,7 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "deploy": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1",
+    "deploy:plan": "powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1 -Plan",
+    "load-corpus": "node --env-file=.env.local scripts/load-corpus.ts"
   },
   "dependencies": {
     "@neon/config": "^1.14.16",
