@@ -48,9 +48,9 @@ const ADD_PROVIDER_HTML = `<h3>إضافة مزود جديد</h3>
       <b>Cloudflare</b>: <span dir="ltr">dash.cloudflare.com</span> → AI → Workers AI → Use REST API → أنشئ Token وانسخ Account ID → السران <b dir="ltr">CLOUDFLARE_API_TOKEN</b> و<b dir="ltr">CLOUDFLARE_ACCOUNT_ID</b><br>
       <b>Mistral</b>: <span dir="ltr">console.mistral.ai</span> (خطة Experiment) → السر <b dir="ltr">MISTRAL_API_KEY</b><br>
       <b>Cohere</b>: <span dir="ltr">dashboard.cohere.com</span> → API Keys (Trial) → السر <b dir="ltr">COHERE_API_KEY</b></li>
-    <li>افتح <span dir="ltr">supabase.com/dashboard</span> ثم المشروع <b dir="ltr">ibrahim-assistant</b> ← Edge Functions ← Secrets ← Add new secret</li>
-    <li>اكتب اسم السر كما هو بالأحرف الكبيرة والصق المفتاح، ثم Save</li>
-    <li>يتفعّل خلال دقيقة؛ اضغط «تحديث الحالة» هنا للتأكد</li>
+    <li>أضف السطر <span dir="ltr">اسم_السر=المفتاح</span> إلى الملف <b dir="ltr">server/.env.local</b> في مستودع التطبيق (لا يُرفع إلى GitHub)</li>
+    <li>من مجلد <b dir="ltr">server</b> نفّذ <span dir="ltr">neon deploy --env .env.local</span> لنشر خادم نور على Neon</li>
+    <li>اضغط «تحديث الحالة» هنا للتأكد</li>
   </ol>
   <button class="btn ghost block mt" id="ai-add-ok">حسناً</button>`;
 

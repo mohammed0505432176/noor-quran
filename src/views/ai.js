@@ -2,7 +2,7 @@
 import { esc, $, header, icon, toast, N } from '../ui.js';
 import { S, streak, dayStat } from '../core/store.js';
 import { loadQuran, ayah as ayahText, surahName } from '../core/quran.js';
-import { chat, explainAyah, lastProvider } from '../core/ai.js';
+import { chat, explainAyah, lastProvider, lastSources } from '../core/ai.js';
 
 const KEY = 'noor.chat';
 const WELCOME = 'السلام عليكم، أنا «نور» رفيقك في القرآن. أستطيع أن:\n- أشرح لك معاني الآيات اعتماداً على التفسير الميسر\n- أضع لك خطة حفظ تناسب وقتك\n- أبسّط لك أحكام التجويد\n- أحفّزك على وردك اليومي';
@@ -28,7 +28,22 @@ export function md(text) {
   return out.join('');
 }
 
-function aiHtml(m) { return md(m.content) + (m.prov ? `<div class="muted small" style="margin-top:.4rem;opacity:.75">عبر ${esc(m.prov)}</div>` : ''); }
+const CITE = /\[((?:ق|ح)\d{1,2})\]/g;
+/** The sources the answer actually cites, as a collapsible list under the answer. */
+export function sourcesHtml(content, sources) {
+  if (!Array.isArray(sources) || !sources.length) return '';
+  const cited = new Set([...String(content || '').matchAll(CITE)].map(x => x[1]));
+  const used = sources.filter(s => s && cited.has(s.id));
+  if (!used.length) return '';
+  const li = used.map(s => s.kind === 'quran'
+    ? `<li><span class="cite">${esc(s.id)}</span> <b>${esc(s.ref)}</b><div class="quran src-ayah">﴿${esc(s.text)}﴾</div><div class="muted small">التفسير الميسر: ${esc(s.tafsir)}</div></li>`
+    : `<li><span class="cite">${esc(s.id)}</span> <b>${esc(s.ref)}</b> — <span class="grade">${esc(s.grade)}</span> <span class="muted small">(${esc(s.grader)})</span><div class="small src-hadith">${esc(s.text)}</div></li>`).join('');
+  return `<details class="sources"><summary>المصادر الموثقة (${used.length})</summary><ul>${li}</ul></details>`;
+}
+function aiHtml(m) {
+  const body = md(m.content).replace(CITE, '<sup class="cite">$1</sup>');
+  return body + sourcesHtml(m.content, m.src) + (m.prov ? `<div class="muted small" style="margin-top:.4rem;opacity:.75">عبر ${esc(m.prov)}</div>` : '');
+}
 
 function loadMsgs() { try { return JSON.parse(sessionStorage.getItem(KEY) || '[]'); } catch (e) { return []; } }
 function saveMsgs(m) { try { sessionStorage.setItem(KEY, JSON.stringify(m.slice(-30))); } catch (e) { /* ignore */ } }
@@ -82,7 +97,7 @@ export default {
       try {
         const text = await produce(t => { bubble.classList.remove('typing'); bubble.innerHTML = md(t); scroll(); }, ctrl.signal);
         if (!alive) return;
-        const m = { role: 'assistant', content: text, prov: lastProvider() };
+        const m = { role: 'assistant', content: text, prov: lastProvider(), src: lastSources() };
         bubble.classList.remove('typing'); bubble.innerHTML = aiHtml(m);
         msgs.push(m); saveMsgs(msgs);
       } catch (e) {

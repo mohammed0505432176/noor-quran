@@ -1,15 +1,15 @@
-// Progress sync with the account (table noor_progress, RLS: a user reads and writes only their own row).
+// Progress sync with the account (one noor_progress row per account in Neon Postgres, through the backend's /progress route).
 // Two kinds of account: a guest (an anonymous account kept on this device) and a Google account, which keeps the progress
 // for good, also after a reinstall. Changes are pushed a few seconds after they happen, and the app works offline.
 // The Google round trip returns to the page on the web, and through the noor://auth link in the app.
 import { S, save, on } from './store.js';
-import { SUPABASE_URL, ANON_KEY, ensureSession, setSession } from './cloud.js';
+import { API_URL, ensureSession, setSession } from './cloud.js';
 import { makeSnapshot, readSnapshot, parseAuthFragment, progressScore, isAuthReturnUrl, authFragmentOf, authReturnId } from './sync-core.js';
 import { isNative } from './platform.js';
 
 const POS_KEY = 'noor.recite.lastpos';          // same key as the recitation view
 const MODE_KEY = 'noor.sync.mode';              // 'signin' while the Google round trip is out
-const ROW = SUPABASE_URL + '/rest/v1/noor_progress';
+const ROW = API_URL + '/progress';
 const NATIVE_RETURN = 'noor://auth';
 
 export const sync = { state: 'idle', at: 0 };   // idle | syncing | ok | offline | error
@@ -20,7 +20,7 @@ function setState(state) { sync.state = state; if (state === 'ok') sync.at = Dat
 let timer = null, running = null, again = false, restoring = false;
 const readPos = () => { try { return localStorage.getItem(POS_KEY); } catch (e) { return null; } };
 const writePos = v => { try { if (v == null) localStorage.removeItem(POS_KEY); else localStorage.setItem(POS_KEY, v); } catch (e) { /* ignore */ } };
-const headers = (token, extra = {}) => ({ apikey: ANON_KEY, Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...extra });
+const headers = (token, extra = {}) => ({ Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', ...extra });
 const httpError = (what, r) => Object.assign(new Error(what + ' ' + r.status), { status: r.status });
 
 /** Save the whole state now (one row per account). Calls during a save are queued as one more save. */
@@ -32,8 +32,8 @@ export function pushNow() {
     try {
       const token = await ensureSession();
       const r = await fetch(ROW, {
-        method: 'POST',
-        headers: headers(token, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
+        method: 'PUT',
+        headers: headers(token),
         body: JSON.stringify({ data: makeSnapshot(S, readPos()), updated_at: new Date().toISOString() })
       });
       if (!r.ok) throw httpError('save', r);
@@ -57,10 +57,10 @@ export function schedule(ms = 2500) {
 /** The saved row of this account, or null. */
 export async function fetchRemote() {
   const token = await ensureSession();
-  const r = await fetch(ROW + '?select=data,updated_at', { headers: headers(token, { Accept: 'application/json' }) });
+  const r = await fetch(ROW, { headers: headers(token, { Accept: 'application/json' }) });
   if (!r.ok) throw httpError('load', r);
-  const rows = await r.json();
-  return rows[0] || null;
+  const row = await r.json();
+  return row && row.data ? row : null;
 }
 
 /** Replace the local progress with a saved row. Returns false when the row is not a usable snapshot. */
@@ -80,7 +80,7 @@ export function applyRemote(row) {
 /** The account (its email and identities). */
 export async function fetchAccount() {
   const token = await ensureSession();
-  const r = await fetch(SUPABASE_URL + '/auth/v1/user', { headers: headers(token) });
+  const r = await fetch(API_URL + '/auth/me', { headers: headers(token) });
   if (!r.ok) throw httpError('account', r);
   return r.json();
 }
@@ -94,7 +94,7 @@ const returnUrl = () => (isNative() ? NATIVE_RETURN : location.origin + location
  */
 export async function startGoogle() {
   try { sessionStorage.setItem(MODE_KEY, 'signin'); } catch (e) { /* ignore */ }
-  const url = `${SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${encodeURIComponent(returnUrl())}`;
+  const url = `${API_URL}/auth/google/start?redirect_to=${encodeURIComponent(returnUrl())}`;
   if (isNative()) {
     const { Browser } = await import('@capacitor/browser');
     await Browser.open({ url });
@@ -140,6 +140,11 @@ async function afterSignIn(toast) {
 /** Web: the tokens come back in the page's URL fragment; the fragment is cleared afterwards. */
 function handleWebReturn(toast) {
   const h = location.hash || '';
+  if (/^#error=/.test(h)) {
+    history.replaceState(null, '', location.pathname + '#/home');
+    toast(h.includes('google_not_configured') ? 'تسجيل الدخول بجوجل غير مفعّل بعد، تقدمك محفوظ في حساب الضيف' : 'تم إلغاء تسجيل الدخول بجوجل');
+    return;
+  }
   if (!h.includes('access_token=')) return;
   const ok = completeAuth(h);
   history.replaceState(null, '', location.pathname + '#/home');
@@ -167,7 +172,10 @@ export async function handleNativeUrl(url, toast = () => {}) {
     }
   } catch (e) { /* ignore */ }
   try { const { Browser } = await import('@capacitor/browser'); await Browser.close(); } catch (e) { /* ignore */ }
-  if (fragment.includes('error=')) { toast('تم إلغاء تسجيل الدخول بجوجل'); return; }
+  if (fragment.includes('error=')) {
+    toast(fragment.includes('google_not_configured') ? 'تسجيل الدخول بجوجل غير مفعّل بعد، تقدمك محفوظ في حساب الضيف' : 'تم إلغاء تسجيل الدخول بجوجل');
+    return;
+  }
   if (completeAuth(fragment)) afterSignIn(toast);
 }
 
