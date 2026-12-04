@@ -89,7 +89,7 @@ async function startNoor({ onText, onState, onError, pick, onLevel }) {
     handles.push(await NoorSpeech.addListener('error', d => {
       if (!active || !d || !d.fatal) return;
       active = false;
-      onError(d.code === 'permission' ? 'permission' : 'error');
+      onError(d.code === 'permission' || d.code === 'network' || d.code === 'idle' ? d.code : 'error');
     }));
     if (onLevel) handles.push(await NoorSpeech.addListener('level', d => { if (active && d) onLevel(+d.v || 0); }));
     await NoorSpeech.start({ language: LANG, maxResults: 3 });
