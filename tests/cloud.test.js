@@ -17,25 +17,25 @@ const session = (tok, exp = now() + 3600) => ({ access_token: tok, refresh_token
 
 beforeEach(() => { mem.clear(); calls = []; });
 
-test('first call signs up anonymously and sends the user JWT', async () => {
-  handler = url => url.includes('/auth/v1/signup') ? { status: 200, body: session('A') } : { status: 200, body: { text: 'ok', provider: 'gemini' } };
+test('first call creates a guest account and sends its token', async () => {
+  handler = url => url.endsWith('/auth/guest') ? { status: 200, body: session('A') } : { status: 200, body: { text: 'ok', provider: 'gemini' } };
   const r = await cloudChat([{ role: 'user', content: 'سلام' }]);
   assert.equal(r.provider, 'gemini');
-  assert.ok(calls[0].url.endsWith('/auth/v1/signup'));
+  assert.ok(calls[0].url.endsWith('/auth/guest'));
   assert.equal(calls[1].auth, 'Bearer A');
 });
 
 test('transient refresh failure keeps the identity (no new signup)', async () => {
   mem.set('noor.auth', JSON.stringify(session('OLD', now() - 10)));
-  handler = url => url.includes('grant_type=refresh_token') ? { status: 503, body: {} } : { status: 200, body: session('NEW') };
+  handler = url => url.endsWith('/auth/refresh') ? { status: 503, body: {} } : { status: 200, body: session('NEW') };
   await assert.rejects(ensureSession(), e => e instanceof CloudError);
-  assert.ok(!calls.some(c => c.url.includes('/signup')), 'must not create a new account on 503');
+  assert.ok(!calls.some(c => c.url.endsWith('/auth/guest')), 'must not create a new account on 503');
   assert.equal(JSON.parse(mem.get('noor.auth')).access_token, 'OLD');
 });
 
-test('revoked refresh token → new anonymous account', async () => {
+test('revoked refresh token → new guest account', async () => {
   mem.set('noor.auth', JSON.stringify(session('OLD', now() - 10)));
-  handler = url => url.includes('grant_type=refresh_token') ? { status: 400, body: {} } : { status: 200, body: session('NEW') };
+  handler = url => url.endsWith('/auth/refresh') ? { status: 401, body: {} } : { status: 200, body: session('NEW') };
   assert.equal(await ensureSession(), 'NEW');
 });
 
@@ -51,8 +51,8 @@ test('401 retries once with a fresh session, then gives up', async () => {
   mem.set('noor.auth', JSON.stringify(session('T')));
   let fn = 0;
   handler = url => {
-    if (url.includes('/functions/')) { fn++; return { status: 401, body: {} }; }
-    if (url.includes('refresh_token')) return { status: 200, body: session('T2') };
+    if (!url.includes('/auth/')) { fn++; return { status: 401, body: {} }; }
+    if (url.endsWith('/auth/refresh')) return { status: 200, body: session('T2') };
     return { status: 200, body: session('T3') };
   };
   await assert.rejects(cloudChat([{ role: 'user', content: 'x' }]), e => e.code === 'auth');

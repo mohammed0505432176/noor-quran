@@ -34,9 +34,11 @@ function providerConfig() {
 }
 
 const CLOUD_NAMES = { gemini: 'Gemini', groq: 'Groq', cerebras: 'Cerebras', nvidia: 'NVIDIA', openrouter: 'OpenRouter', mistral: 'Mistral', cloudflare: 'Cloudflare', cohere: 'Cohere', pollinations: 'Pollinations' };
-let lastLabel = '';
+let lastLabel = '', lastSrc = [];
 /** Short Arabic/Latin label of who answered the last chat() call. */
 export function lastProvider() { return lastLabel; }
+/** The verified sources (ayahs, tafsir, graded hadith) the last chat() answer was built from. */
+export function lastSources() { return lastSrc; }
 
 function abortErr() { const err = new Error('aborted'); err.name = 'AbortError'; return err; }
 
@@ -44,30 +46,36 @@ function abortErr() { const err = new Error('aborted'); err.name = 'AbortError';
 export async function chat(messages, { signal, onDelta, mode = 'fast' } = {}) {
   const ai = (S.settings && S.settings.ai) || {};
   const provider = ai.provider || 'auto';
+  lastSrc = [];
   if (provider === 'auto') {
-    const msgs = [{ role: 'system', content: SYSTEM }, ...messages];
+    // the backend owns the persona, retrieves the evidence and verifies every quotation; there is no ungrounded fallback
+    const msgs = messages;
+    let lastErr = null;
     const label = r => CLOUD_NAMES[String((r && r.provider) || '').toLowerCase()] || (r && r.provider) || 'السحابة';
     try {
       const r = await cloudChatStream(msgs, { signal, mode, onDelta });
       const text = ((r && r.text) || '').trim();
       if (!text) throw new Error('empty');
       lastLabel = label(r);
+      lastSrc = (r && r.sources) || [];
       return text;
     } catch (e) {
       if (signal && signal.aborted) throw abortErr();
-      /* streaming failed: try the plain JSON endpoint, then the free one */
+      lastErr = e; /* streaming failed: try the plain JSON endpoint */
     }
     try {
       const r = await cloudChat(msgs, { signal, mode });
       const text = ((r && r.text) || '').trim();
       if (!text) throw new Error('empty');
       lastLabel = label(r);
+      lastSrc = (r && r.sources) || [];
       if (onDelta) onDelta(text);
       return text;
     } catch (e) {
       if (signal && signal.aborted) throw abortErr();
-      /* backend failed: fall through to the free endpoint */
+      lastErr = (e && e.code) ? e : (lastErr && lastErr.code ? lastErr : e);
     }
+    throw new Error((lastErr && lastErr.code && lastErr.message) || ERR_MSG);
   }
   const cfg = providerConfig();
   const text = await directChat(cfg, messages, { signal, onDelta });

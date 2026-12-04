@@ -1,17 +1,18 @@
-// Client for the noor-ai backend (Supabase Edge Function). The app signs in anonymously so every
-// device gets its own identity and daily quota — no keys are ever shipped in the app.
+// Client for the noor backend (a Neon Function next to the Neon Postgres database). Every device gets its own guest
+// account (a signed token from the backend) and daily quota — no provider keys are ever shipped in the app.
 // CONTRACT:
 //   status({force}) -> { ok, providers:{gemini,groq,cerebras,openrouter,mistral,pollinations}, stt, sttEngine, tajweed, limits } | null (offline/unreachable)
-//   cloudChat(messages, { mode:'fast'|'smart', signal }) -> { text, provider, model }      (throws CloudError)
-//   cloudChatStream(messages, { mode, signal, onDelta(fullTextSoFar) }) -> { text, provider, model }   (SSE; throws CloudError)
+//   cloudChat(messages, { mode:'fast'|'smart', signal }) -> { text, provider, model, sources[] }      (throws CloudError)
+//   cloudChatStream(messages, { mode, signal, onDelta(fullTextSoFar) }) -> { text, provider, model, sources[] }   (SSE; throws CloudError)
+//     sources: the verified evidence the answer was built from: {id:'ق1', kind:'quran', ref, s, a, text, tafsir}
+//              or {id:'ح1', kind:'hadith', ref, book, num, grade, grader, text}
 //   transcribe(blob|base64, { mime, prompt, signal, fast })   -> { text, provider, model }      (throws CloudError)
 //   tajweedReview(blob, { s, from, to, text, signal, detected[] })  -> { score, summary, mistakes[], tajweed[], advice[], plan[], provider }
 //   CloudError has .code: 'offline' | 'auth' | 'rate_limited' | 'daily_limit' | 'no_provider' | 'bad_audio' | 'server' | 'timeout' | 'aborted'
 
-export const SUPABASE_URL = 'https://xdrrrquzxoinqwknfrgt.supabase.co';
-// Public (publishable) anon key — safe to ship; it only allows anonymous sign-in. Protected by RLS + per-user limits.
-export const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhkcnJycXV6eG9pbnF3a25mcmd0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIyNTkzNTMsImV4cCI6MjEwNzgzNTM1M30.AP6KmxaymJ7JT-mD5si3Xe4mFJLCujUfEExJnBp9dHM';
-const FN_URL = SUPABASE_URL + '/functions/v1/noor-ai';
+// The backend URL (public; every route except sign-in needs the account's token). Source: server/ in this repo.
+export const API_URL = 'https://br-young-forest-bh59sd36-noor.compute.c-10.eu-central-1.aws.neon.tech';
+const FN_URL = API_URL + '/';
 const AUTH_KEY = 'noor.auth';
 
 export class CloudError extends Error {
@@ -27,9 +28,9 @@ function saveSession(s) { try { s ? localStorage.setItem(AUTH_KEY, JSON.stringif
 async function authCall(path, body) {
   let r;
   try {
-    r = await fetch(SUPABASE_URL + '/auth/v1/' + path, {
+    r = await fetch(API_URL + '/auth/' + path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: 'Bearer ' + ANON_KEY },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body), signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
     });
   } catch (e) { throw new CloudError('offline'); }
@@ -48,14 +49,14 @@ export async function ensureSession(force = false) {
   pending = (async () => {
     try {
       if (s && s.refresh_token) {
-        try { const n = await authCall('token?grant_type=refresh_token', { refresh_token: s.refresh_token }); saveSession(n); return n.access_token; }
+        try { const n = await authCall('refresh', { refresh_token: s.refresh_token }); saveSession(n); return n.access_token; }
         catch (e) {
           // Only a definitive rejection of the refresh token justifies a new identity (which would
           // drop family membership). Network errors / 5xx / 429 → keep the old session, report error.
           if (!(e.status === 400 || e.status === 401 || e.status === 403)) throw e;
         }
       }
-      const n = await authCall('signup', { data: {} });
+      const n = await authCall('guest', {});
       saveSession(n); return n.access_token;
     } finally { pending = null; }
   })();
@@ -81,7 +82,7 @@ async function call(action, payload = {}, { signal, timeout = 45000 } = {}, retr
     try {
       r = await fetch(FN_URL, {
         method: 'POST', signal: ctl.signal,
-        headers: { 'Content-Type': 'application/json', apikey: ANON_KEY, Authorization: 'Bearer ' + token },
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({ action, ...payload })
       });
     } catch (e) {
@@ -141,7 +142,7 @@ export async function cloudChatStream(messages, { mode = 'fast', signal, onDelta
     try {
       r = await fetch(FN_URL, {
         method: 'POST', signal: ctl.signal,
-        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', apikey: ANON_KEY, Authorization: 'Bearer ' + token },
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({ action: 'chat', messages, mode, stream: true })
       });
     } catch (e) {
@@ -165,11 +166,11 @@ export async function cloudChatStream(messages, { mode = 'fast', signal, onDelta
       const t = d && typeof d.text === 'string' ? d.text : '';
       if (!t) throw new CloudError('server');
       if (onDelta) onDelta(t);
-      return { text: t, provider: d.provider, model: d.model };
+      return { text: t, provider: d.provider, model: d.model, sources: Array.isArray(d.sources) ? d.sources : [] };
     }
     const reader = r.body.getReader();
     const dec = new TextDecoder();
-    let buf = '', text = '', provider, model, err = null, gotByte = false, done = false;
+    let buf = '', text = '', provider, model, err = null, gotByte = false, done = false, sources = [], final = null;
     const line = ln => {
       if (!ln.startsWith('data:')) return; // also skips ':' comment lines (keepalive pings)
       const data = ln.slice(5).trim();
@@ -178,6 +179,7 @@ export async function cloudChatStream(messages, { mode = 'fast', signal, onDelta
       let j; try { j = JSON.parse(data); } catch (e) { return; }
       if (j.error) { err = j.error; return; }
       if (j.provider) { provider = j.provider; model = j.model; return; }
+      if (Array.isArray(j.sources)) { sources = j.sources; if (typeof j.final === 'string') final = j.final; return; }
       const c = j.choices && j.choices[0];
       const t = c && c.delta && c.delta.content;
       if (t) { text += t; if (onDelta) onDelta(text); }
@@ -199,7 +201,9 @@ export async function cloudChatStream(messages, { mode = 'fast', signal, onDelta
       // connection dropped after some text arrived: keep what we have
     }
     if (!text.trim()) throw new CloudError(err === 'no_provider' || !err ? 'no_provider' : 'server');
-    return { text, provider, model };
+    // the server checked every quotation against the mushaf and the sources: its corrected text replaces the stream
+    if (final !== null && final.trim()) { text = final; if (onDelta) onDelta(text); }
+    return { text, provider, model, sources };
   } finally {
     clearTimeout(first); clearTimeout(idle); clearTimeout(total);
     if (signal) signal.removeEventListener('abort', onAbort);

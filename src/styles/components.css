@@ -376,3 +376,13 @@ button.card:active, .card[data-go]:active { transform: scale(.985); }
 .zk-fb { position: absolute; inset: 0; display: none; place-items: center; font-size: 44px; background: radial-gradient(circle at 50% 40%, #fff4d6, #d7eee8); }
 .zk-fail > img { display: none; }
 .zk-fail > .zk-fb { display: grid; }
+
+/* assistant answers: citation tags and the verified sources under an answer */
+.msg sup.cite, .sources .cite { font-size: .72em; padding: 0 .35em; border-radius: .5em; background: color-mix(in srgb, var(--gold) 18%, transparent); color: var(--gold); font-weight: 700; vertical-align: super; line-height: 1; }
+.sources .cite { vertical-align: baseline; }
+.sources { margin-top: .6rem; border-top: 1px solid color-mix(in srgb, currentColor 15%, transparent); padding-top: .5rem; }
+.sources summary { cursor: pointer; font-weight: 700; font-size: .9em; color: var(--gold); }
+.sources ul { list-style: none; padding: 0; margin: .5rem 0 0; display: grid; gap: .6rem; }
+.sources .src-ayah { font-size: 1.1em; line-height: 2; margin: .25rem 0; }
+.sources .src-hadith { margin-top: .25rem; line-height: 1.8; max-height: 9.5em; overflow: auto; }
+.sources .grade { color: var(--ok, #2e9d6a); font-weight: 700; }
