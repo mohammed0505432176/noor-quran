@@ -18,6 +18,7 @@ import { renderPageLines, pageGlyphs, fitLines, BASMALA } from '../core/madani-r
 import { pageOf, pageContent, side, juzOfPage, pageFirst, quarterOf, PAGE_COUNT } from '../core/pages.js';
 import { scoreSession } from '../core/recite-score.js';
 import { bindChromeToggle } from '../core/chrome-toggle.js';
+import { createAwake } from '../core/awake.js';
 import { pageEndReached, pageAction, planHint, markerPlan, errorAction, issueCertainty, normErrorMode, createPositionGuard, turnCooldownOk } from '../core/page-turn.js';
 import '../styles/reader.css';
 import '../styles/recite.css';
@@ -74,6 +75,7 @@ const MIC_MSG = {
   offline: 'لا يوجد اتصال بالإنترنت — هذا الوضع يحتاج إنترنت، جرّب المحرك القرآني فهو يعمل على جهازك',
   microphone: 'تعذّر الوصول إلى الميكروفون — تأكد أنه غير مستخدم من تطبيق آخر',
   unsupported: 'التعرف على الصوت غير متاح على هذا الجهاز أو المتصفح',
+  idle: 'توقف الاستماع بعد صمت طويل — اضغط المايك حين تكون مستعداً',
   unclear: 'لم يتضح الصوت — اقرأ بوضوح وقرّب الجهاز منك (لا يُعدّ هذا خطأً)',
   error: 'تعذّر تسجيل الصوت — تحقق من الميكروفون ثم حاول مجدداً'
 };
@@ -291,12 +293,16 @@ export default {
     let markerRefresh = null;    // the running session's repaint of the position marker (the setting can change live)
     let hintSheetEl = null;
     let chromeCtl = null, barRO = null;   // tap-to-hide tools (core/chrome-toggle.js) and the observer that reserves the bar's height
+    const awake = createAwake(); // screen stays on while a recitation session is open
+    let visOff = null;           // the running session's visibilitychange listener (mic resume after an interruption)
     let sessCtl = null;          // what the gear sheet offers for the running session: { fs, auto, relock, eye, legend, how }
     /** A correction-rule kind that counts as a mistake (vowel slips only with the strict setting; repetition never). */
     const hardKind = k => k !== 'repeat' && (k !== 'vowel' || opts.strict === 'high');
     let lastFree = 'free';       // kind of the last free session ('free' | 'sard'), for «إعادة»
     const cleanup = () => {
       alive = false; gen++; setupTok++;
+      awake.off();
+      if (visOff) { try { visOff(); } catch (e) {} visOff = null; }
       document.body.classList.remove('rd-mode');
       stopClip(); hideFix(); markerRefresh = null; msgSink = null;
       if (chromeCtl) { try { chromeCtl.unbind(); } catch (e) {} chromeCtl = null; }
@@ -495,134 +501,173 @@ export default {
     const chipHtml = () => {
       if (!cloud) return '<span class="muted small">جارٍ فحص الذكاء…</span>';
       return aiReady()
-        ? '<span class="chip active small">الذكاء متصل ✓</span>'
-        : '<span class="chip small">الوضع الدقيق غير متاح الآن — سيُستخدم الفوري</span>';
+        ? '<span class="chip active small">«عبر الإنترنت» متصل ✓</span>'
+        : '<span class="chip small">وضع «عبر الإنترنت» غير متاح الآن — سيُستخدم «سريع»</span>';
+    };
+
+    // plain-language names (internal mode values stay quran / device / ai / hide)
+    const MODE_LABEL = { quran: 'دقيق على جهازك', device: 'سريع', ai: 'عبر الإنترنت', hide: 'اختبار ذاتي بلا مايك' };
+    const DISP_LABEL = { hidden: 'إخفاء النص', first: 'أوائل الكلمات', full: 'النص ظاهر' };
+    const sumText = () => {
+      const rng = cfg.from === cfg.to ? `الآية ${N(cfg.from)}` : `الآيات ${N(cfg.from)}–${N(cfg.to)}`;
+      return ['سورة ' + surahName(cfg.s), rng, DISP_LABEL[cfg.display] || '', MODE_LABEL[cfg.mode] || ''].filter(Boolean).join(' · ');
     };
 
     function showSetup() {
       cleanup(); alive = true;
       const tok = setupTok;
+      document.querySelectorAll('.rc-optwrap').forEach(w => w.remove());
       normalizeCfg();
       const due = dueReviews().length;
       const recent = S.rec.slice(0, 5);
-      const opts = Array.from({ length: SURAH_COUNT }, (_, i) => `<option value="${i + 1}"${i + 1 === cfg.s ? ' selected' : ''}>${esc(N(i + 1) + '. ' + surahName(i + 1))}</option>`).join('');
-      const modeChip = (m, label) => `<button class="chip ${cfg.mode === m ? 'active' : ''}" data-mode="${m}">${label}</button>`;
-      const dispChip = (d, label) => `<button class="chip ${cfg.display === d ? 'active' : ''}" data-display="${d}">${label}</button>`;
       el.innerHTML = header('التسميع') + `
-        <div class="card hero">
-          <p>اقرأ من حفظك وسأستمع إليك وأصحح كل كلمة لحظة بلحظة.</p>
+        <div class="card rc-primary">
+          <button class="btn block rc-go" id="rc-start">${icon('mic', 24)} ابدأ التسميع</button>
+          <p class="rc-sum" id="rc-sum" aria-live="polite">${esc(sumText())}</p>
+          <button class="rc-linkbtn" id="rc-opts" type="button">تغيير المقطع والخيارات</button>
+          <button class="rc-linkbtn rc-enghint" id="rc-enghint" type="button" hidden></button>
         </div>
         ${due ? `<div class="card tight" data-go="review" role="button"><div class="row"><b class="gold">جلسة مراجعة اليوم</b><span class="muted small">لديك ${N(due)} مقاطع مستحقة للمراجعة</span></div></div>` : ''}
-        ${engineSupported() ? `<div class="card rc-free">
-          <button class="btn block rc-freebtn" id="rc-free">${icon('mic', 22)}<span><b>تسميع حر</b><small>اقرأ من أي موضع بلا تحديد، وأنا أتعرّف عليه وأتابعك على صفحات المصحف</small></span></button>
+        ${engineSupported() ? `<h2 class="section-title">طرق أخرى للتسميع</h2>
+        <div class="card rc-free">
+          <button class="btn ghost block rc-freebtn" id="rc-free">${icon('mic', 20)}<span><b>تسميع حر</b><small>اقرأ من أي موضع بلا تحديد، وأنا أتعرّف عليه وأتابعك على صفحات المصحف</small></span></button>
           <button class="btn ghost block rc-freebtn rc-sardbtn mt" id="rc-sard">${icon('book', 20)}<span><b>السرد</b><small>تلاوة متواصلة طويلة، مع تنبيه خفيف عند الخطأ ليبقى تركيزك</small></span></button>
           ${lastPosHtml()}
-          <div class="mt" id="rc-eng"></div>
-        </div>
-        <h2 class="section-title">تسميع مقطع محدد</h2>` : ''}
-        <div class="card">
-          <div class="field"><label for="rc-s">السورة</label><select id="rc-s" class="select">${opts}</select></div>
-          <div class="grid-2 mt">
-            <div class="field"><label for="rc-from">من آية</label><input id="rc-from" class="input" type="number" inputmode="numeric" min="1" value="${cfg.from}"></div>
-            <div class="field"><label for="rc-to">إلى آية</label><input id="rc-to" class="input" type="number" inputmode="numeric" min="1" value="${cfg.to}"></div>
-          </div>
-          <p class="muted small" id="rc-max">عدد آيات السورة: ${N(ayahCount(cfg.s))}</p>
-          <div class="row mt" id="rc-mode">
-            ${engineSupported() ? modeChip('quran', 'القرآني ✨') : ''}
-            ${modeChip('device', 'فوري')}
-            ${modeChip('ai', 'دقيق (Whisper)')}
-            ${modeChip('hide', 'اختبار الحفظ (إخفاء)')}
-          </div>
-          ${engineSupported() ? '' : '<div class="mt" id="rc-eng"></div>'}
-          <div class="mt" id="rc-cloud">${chipHtml()}</div>
-          <p class="muted small mt" id="rc-privacy">القرآني ✨ يعمل على جهازك بلا إنترنت ولا يرسل صوتك. الفوري يستخدم خدمة التعرف على الصوت في جهازك أو متصفحك (وقد تحتاج إنترنتاً حسب الجهاز). <b>الدقيق (Whisper) يُرسل التسجيل الصوتي إلى خادم نور للمعالجة</b> ويحتاج إنترنتاً، فاختره وأنت تعلم ذلك.</p>
-          <p class="muted small mt">عرض النص</p>
-          <div class="row" id="rc-disp">
-            ${dispChip('hidden', 'مخفي')}
-            ${dispChip('first', 'أوائل الكلمات')}
-            ${dispChip('full', 'ظاهر')}
-          </div>
-          <p class="muted small mt">عند الخطأ</p>
-          <div id="rc-errmode">${errModeHtml(reciteCfg().onError)}</div>
-          <button class="btn block mt" id="rc-start">${icon('mic', 20)} ابدأ</button>
-        </div>
+        </div>` : ''}
         ${recent.length ? `<h2 class="section-title">آخر الجلسات</h2><div class="list">${recent.map(r => `
           <div class="list-item"><div class="li-main">${esc(surahName(r.s))}<div class="li-sub">الآيات ${N(r.from)}–${N(r.to)}</div></div><div class="li-end"><b style="color:${accColor(r.acc)}">${N(r.acc)}٪</b></div></div>`).join('')}</div>` : ''}`;
 
-      const sel = $('#rc-s', el), fromI = $('#rc-from', el), toI = $('#rc-to', el);
-      const readInputs = () => { cfg.from = parseInt(fromI.value, 10) || 1; cfg.to = parseInt(toI.value, 10) || cfg.from; normalizeCfg(); };
-      sel.onchange = () => {
-        cfg.s = parseInt(sel.value, 10); cfg.from = 1; cfg.to = Math.min(ayahCount(cfg.s), 5);
-        fromI.value = cfg.from; toI.value = cfg.to; fromI.max = toI.max = ayahCount(cfg.s);
-        $('#rc-max', el).textContent = 'عدد آيات السورة: ' + N(ayahCount(cfg.s));
-      };
-      fromI.max = toI.max = ayahCount(cfg.s);
-      fromI.onchange = toI.onchange = () => { readInputs(); fromI.value = cfg.from; toI.value = cfg.to; };
-      bindErrMode($('#rc-errmode', el));
-      const markMode = () => $$('#rc-mode button', el).forEach(x => x.classList.toggle('active', x.dataset.mode === cfg.mode));
-      $$('#rc-mode button', el).forEach(b => b.onclick = () => {
-        cfg.mode = userMode = b.dataset.mode; saveMode(cfg.mode);
-        markMode(); engineCard();
-      });
+      const refreshSum = () => { const s = $('#rc-sum', el); if (s) s.textContent = sumText(); };
+      // the option inputs live in the bottom sheet; these refs exist only while it is open
+      let optSh = null, sel = null, fromI = null, toI = null;
+      const readInputs = () => { if (!fromI || !toI) return; cfg.from = parseInt(fromI.value, 10) || 1; cfg.to = parseInt(toI.value, 10) || cfg.from; normalizeCfg(); };
+      const markMode = () => $$('#rc-mode button').forEach(x => x.classList.toggle('active', x.dataset.mode === cfg.mode));
 
-      // on-device Quran engine: one-time download card, then it becomes the default mode
-      let engReady = false, dl = false;
+      // on-device Quran engine: one-time download (inside the options sheet; one muted line on the main screen)
+      let engReady = false, dl = false, dlPct = 0;
+      function paintHint() {
+        const h = $('#rc-enghint', el); if (!h) return;
+        if (!engineSupported() || engReady) { h.hidden = true; return; }
+        h.hidden = false;
+        h.textContent = dl ? `جارٍ تحميل المحرك… ${N(dlPct)}٪` : `لدقة أعلى دون إنترنت: حمّل المحرك (${N(ENGINE_MB)} ميغابايت، مرة واحدة)`;
+      }
       function engineCard() {
-        const box = $('#rc-eng', el); if (!box || !engineSupported()) return;
+        paintHint();
+        const box = $('#rc-eng'); if (!box || !engineSupported()) return;
         if (engReady) {
           box.innerHTML = '<span class="chip active small">المحرك القرآني جاهز ويعمل بلا إنترنت ✓</span>';
           return;
         }
-        if (dl) return;
+        if (dl) {
+          box.innerHTML = `<div class="rc-engcard"><b class="gold">جارٍ تحميل المحرك…</b><div class="progress mt"><i id="rc-engp" style="width:${dlPct}%"></i></div><p class="muted small mt" id="rc-engt">${N(dlPct)}٪</p></div>`;
+          return;
+        }
         box.innerHTML = `<div class="rc-engcard">
           <b class="gold">محرك التسميع القرآني</b>
           <p class="small">نموذج ذكاء مدرّب على تلاوة القرآن يعمل على جهازك بلا إنترنت: يستمع بلا انقطاع ويكشف الكلمة المحذوفة والمبدّلة وأخطاء الحركات والتكرار وتخطّي الآيات.</p>
           <button class="btn block sm" id="rc-engdl">${icon('download', 16)} تحميل المحرك (${N(ENGINE_MB)} ميغابايت — مرة واحدة)</button>
         </div>`;
         $('#rc-engdl', box).onclick = async () => {
-          dl = true;
-          box.innerHTML = '<div class="rc-engcard"><b class="gold">جارٍ تحميل المحرك…</b><div class="progress mt"><i id="rc-engp" style="width:0%"></i></div><p class="muted small mt" id="rc-engt">٠٪</p></div>';
+          dl = true; dlPct = 0; engineCard();
           try {
             await downloadEngine(p => {
-              const bar = $('#rc-engp', el), t = $('#rc-engt', el);
-              if (bar) bar.style.width = Math.round(p * 100) + '%';
-              if (t) t.textContent = N(Math.round(p * 100)) + '٪';
+              dlPct = Math.round(p * 100);
+              const bar = $('#rc-engp'), t = $('#rc-engt');
+              if (bar) bar.style.width = dlPct + '%';
+              if (t) t.textContent = N(dlPct) + '٪';
+              paintHint();
             });
             engReady = true; dl = false;
             if (!userMode || cfg.mode !== 'hide') { cfg.mode = userMode = 'quran'; saveMode('quran'); }
-            if (alive && tok === setupTok) { markMode(); engineCard(); toast('تم تحميل المحرك القرآني ✓'); }
+            if (alive && tok === setupTok) { markMode(); refreshSum(); engineCard(); toast('تم تحميل المحرك القرآني ✓'); }
           } catch (e) {
             dl = false;
             if (alive && tok === setupTok) { engineCard(); toast('تعذّر التحميل، تحقق من الإنترنت وحاول مجدداً (يكمل من حيث توقف)'); }
           }
         };
       }
+
+      function openOptions() {
+        if (optSh) { try { optSh.close(); } catch (e) {} }
+        const opts = Array.from({ length: SURAH_COUNT }, (_, i) => `<option value="${i + 1}"${i + 1 === cfg.s ? ' selected' : ''}>${esc(N(i + 1) + '. ' + surahName(i + 1))}</option>`).join('');
+        const modeChip = m => `<button type="button" class="chip ${cfg.mode === m ? 'active' : ''}" data-mode="${m}">${MODE_LABEL[m]}</button>`;
+        const dispChip = d => `<button type="button" class="chip ${cfg.display === d ? 'active' : ''}" data-display="${d}">${DISP_LABEL[d]}</button>`;
+        const sh = optSh = sheet(`<h3 class="mb">المقطع والخيارات</h3>
+          <div class="field"><label for="rc-s">السورة</label><select id="rc-s" class="select">${opts}</select></div>
+          <div class="grid-2 mt">
+            <div class="field"><label for="rc-from">من آية</label><input id="rc-from" class="input" type="number" inputmode="numeric" min="1" value="${cfg.from}"></div>
+            <div class="field"><label for="rc-to">إلى آية</label><input id="rc-to" class="input" type="number" inputmode="numeric" min="1" value="${cfg.to}"></div>
+          </div>
+          <p class="muted small" id="rc-max">عدد آيات السورة: ${N(ayahCount(cfg.s))}</p>
+          <p class="rc-lbl">طريقة الاستماع</p>
+          <div class="row" id="rc-mode">
+            ${engineSupported() ? modeChip('quran') : ''}
+            ${modeChip('device')}
+            ${modeChip('ai')}
+            ${modeChip('hide')}
+          </div>
+          <div class="mt" id="rc-eng"></div>
+          <div class="mt" id="rc-cloud">${chipHtml()}</div>
+          <details class="rc-priv" id="rc-privacy"><summary>ما الذي يُرسل؟</summary><p class="muted small">«دقيق على جهازك» يعمل على جهازك بلا إنترنت ولا يرسل صوتك. «سريع» يستخدم خدمة التعرف على الصوت في جهازك أو متصفحك (وقد تحتاج إنترنتاً حسب الجهاز). <b>«عبر الإنترنت» يُرسل التسجيل الصوتي إلى خادم نور للمعالجة</b> ويحتاج إنترنتاً، فاختره وأنت تعلم ذلك.</p></details>
+          <p class="rc-lbl">عرض النص</p>
+          <div class="row" id="rc-disp">
+            ${dispChip('hidden')}
+            ${dispChip('first')}
+            ${dispChip('full')}
+          </div>
+          <p class="rc-lbl">عند الخطأ</p>
+          <div id="rc-errmode">${errModeHtml(reciteCfg().onError)}</div>
+          <button class="btn block mt" type="button" id="rc-optdone">تم</button>`,
+          { onClose: () => { readInputs(); refreshSum(); if (optSh === sh) { optSh = null; sel = fromI = toI = null; } } });
+        sh.classList.add('rc-optwrap');
+        const inner = sh.querySelector('.sheet'); if (inner) inner.classList.add('rc-optsheet');
+        sel = $('#rc-s', sh); fromI = $('#rc-from', sh); toI = $('#rc-to', sh);
+        sel.onchange = () => {
+          cfg.s = parseInt(sel.value, 10); cfg.from = 1; cfg.to = Math.min(ayahCount(cfg.s), 5);
+          fromI.value = cfg.from; toI.value = cfg.to; fromI.max = toI.max = ayahCount(cfg.s);
+          $('#rc-max', sh).textContent = 'عدد آيات السورة: ' + N(ayahCount(cfg.s));
+          refreshSum();
+        };
+        fromI.max = toI.max = ayahCount(cfg.s);
+        fromI.onchange = toI.onchange = () => { readInputs(); fromI.value = cfg.from; toI.value = cfg.to; refreshSum(); };
+        bindErrMode($('#rc-errmode', sh));
+        $$('#rc-mode button', sh).forEach(b => b.onclick = () => {
+          cfg.mode = userMode = b.dataset.mode; saveMode(cfg.mode);
+          markMode(); engineCard(); refreshSum();
+        });
+        $$('#rc-disp button', sh).forEach(b => b.onclick = () => {
+          cfg.display = b.dataset.display;
+          $$('#rc-disp button', sh).forEach(x => x.classList.toggle('active', x === b));
+          refreshSum();
+        });
+        $('#rc-optdone', sh).onclick = () => sh.close();
+        engineCard();
+      }
+
       if (engineSupported()) engineCached().then(ok => {
         engReady = ok;
         if (!alive || tok !== setupTok) return;
         if (!ok && cfg.mode === 'quran') { cfg.mode = 'device'; markMode(); }
-        engineCard();
+        refreshSum(); engineCard();
       });
-      $$('#rc-disp button', el).forEach(b => b.onclick = () => {
-        cfg.display = b.dataset.display;
-        $$('#rc-disp button', el).forEach(x => x.classList.toggle('active', x === b));
-      });
+      $('#rc-opts', el).onclick = openOptions;
+      $('#rc-enghint', el).onclick = openOptions;
       $('#rc-start', el).onclick = () => { readInputs(); startSession(); };
       // free recitation / sard need the on-device engine (it is what discovers the position)
       const freeGo = kind => {
         if (engReady) { startFree(kind); return; }
         toast('حمّل المحرك القرآني أولاً (مرة واحدة) ثم ابدأ');
-        const b = $('#rc-engdl', el); if (b) { try { b.scrollIntoView({ block: 'center', behavior: 'smooth' }); b.focus(); } catch (e) {} }
+        openOptions();
       };
       const fb = $('#rc-free', el), sb = $('#rc-sard', el);
       if (fb) fb.onclick = () => freeGo('free');
       if (sb) sb.onclick = () => freeGo('sard');
 
-      // Cloud status is checked lazily (cached) only to show whether the precise mode is reachable.
+      // Cloud status is checked lazily (cached) only to show whether the online mode is reachable.
       cloudStatus().then(st => {
         cloud = st;
         if (!alive || tok !== setupTok) return;
-        const box = $('#rc-cloud', el); if (box) box.innerHTML = chipHtml();
+        const box = $('#rc-cloud'); if (box) box.innerHTML = chipHtml();
       }).catch(() => {});
     }
 
@@ -632,14 +677,15 @@ export default {
       const myGen = gen;
       const isLive = () => alive && gen === myGen;
       normalizeCfg();
+      awake.on();
       const { s, from, to } = cfg;
       let mode = cfg.mode;
       if (mode === 'ai') {
         if (!cloud) { try { cloud = await cloudStatus(); } catch (e) { cloud = null; } }
         if (!isLive()) return;
-        if (!aiReady()) { tell('الوضع الدقيق غير متاح الآن — سيُستخدم الفوري'); mode = 'device'; }
+        if (!aiReady()) { tell('التسميع عبر الإنترنت غير متاح الآن — سيُستخدم السريع'); mode = 'device'; }
       }
-      if (mode === 'quran' && !(engineSupported() && await engineCached())) { tell('حمّل المحرك القرآني أولاً — سيُستخدم الفوري'); mode = 'device'; }
+      if (mode === 'quran' && !(engineSupported() && await engineCached())) { tell('لم يُحمَّل محرك «دقيق على جهازك» بعد — سيُستخدم السريع'); mode = 'device'; }
       if (!isLive()) return;
       const voiceLike = mode !== 'hide';
       // may fall back ai/quran -> device mid-session
@@ -657,6 +703,7 @@ export default {
       groups.forEach(g => { for (let k = g.start; k < g.end; k++) groupOf[k] = g; });
       let finished = false, ending = false, listening = false, support = 'native';
       let base = '', lastFull = '', sess = 0;               // base = transcript of earlier device-mic sessions
+      let micWanted = false, micCut = false;            // the user wants the mic on / the system stopped it (app hidden, call)
       const keepBasmala = s === 1 && from === 1;
       const t0 = Date.now();                            // wall-clock start (hide mode has no recording to measure)
       // AI engine state
@@ -871,7 +918,7 @@ export default {
         if (!on) setLevel(0);
         setStatus(on ? 'أسمعك… اقرأ الآن' : 'اضغط على الميكروفون وابدأ التسميع');
       }
-      function stopListeningNow() { base = lastFull; if (stopMic) { try { stopMic(); } catch (e) {} stopMic = null; } setListening(false); }
+      function stopListeningNow() { micWanted = false; micCut = false; base = lastFull; if (stopMic) { try { stopMic(); } catch (e) {} stopMic = null; } setListening(false); }
 
       /** Apply a (partial or final) transcript: match, lock confirmed words, repaint immediately. */
       function applyTranscript(full, isFinal) {
@@ -897,6 +944,7 @@ export default {
         netErr = false; if (micPerm === 'denied') micPerm = 'unknown';
         if (navigator.onLine === false && support !== 'native') { tell(micMsg('offline')); setStatus(micMsg('offline')); offerRetry(toggleMic); return; }
         setListening(true);
+        micWanted = true; micCut = false;
         const my = ++sess;
         try {
           const stop = await startListening({
@@ -908,7 +956,16 @@ export default {
               const ptr = applyTranscript(lastFull, isFinal);
               if (ptr === -1 && !finished) setTimeout(() => { if (isLive() && !finished) finish(); }, 600);
             },
-            onState: st => { if (st === 'stopped' && !stopMic) { base = lastFull; setListening(false); } },
+            onState: st => {
+              if (st !== 'stopped') return;
+              if (!stopMic) { base = lastFull; setListening(false); return; }
+              // the system stopped a mic the user still wants (app hidden, screen off, a call): say so, resume on return
+              if (micWanted && my === sess && !finished && !ending) {
+                base = lastFull; stopMic = null; micCut = true; setListening(false);
+                setStatus('توقف الاستماع مؤقتاً — سيُستأنف عند عودتك');
+                if (document.visibilityState === 'visible') setTimeout(resumeCut, 700);
+              }
+            },
             onError: err => {
               if (err === 'permission') micPerm = 'denied';
               if (err === 'network') netErr = true;
@@ -922,6 +979,16 @@ export default {
           stopMic = stop;
         } catch (e) { stopListeningNow(); tell(micMsg('error')); offerRetry(toggleMic); }
       }
+
+      function resumeCut() {
+        if (!micCut || !isLive() || finished || ending || listening || document.visibilityState !== 'visible') return;
+        micCut = false;
+        toggleMic().then(() => { if (listening) tell('استأنفنا الاستماع'); });
+      }
+      if (visOff) { try { visOff(); } catch (e) {} }
+      const onVisResume = () => { if (document.visibilityState === 'visible') setTimeout(resumeCut, 400); };
+      document.addEventListener('visibilitychange', onVisResume);
+      visOff = () => document.removeEventListener('visibilitychange', onVisResume);
 
       // ----- precise (Whisper) engine -----
       const showBusy = () => { if (pageEl) pageEl.classList.toggle('rc-busy', inflight > 0 && !finished); };
@@ -951,8 +1018,8 @@ export default {
           if (finished || ending) return;
           const code = res.e && res.e.code;
           if (res.e && (res.e.name === 'AbortError' || code === 'aborted')) return;
-          if (code === 'rate_limited' || code === 'daily_limit') { tell('تحوّلنا إلى الوضع الفوري'); switchToDevice(true); return; }
-          if (++fails >= 2) { tell('تعذّر الوضع الدقيق — تحوّلنا إلى الفوري'); switchToDevice(true); }
+          if (code === 'rate_limited' || code === 'daily_limit') { tell('تحوّلنا إلى الطريقة السريعة'); switchToDevice(true); return; }
+          if (++fails >= 2) { tell('تعذّر التسميع عبر الإنترنت — تحوّلنا إلى السريع'); switchToDevice(true); }
           return;
         }
         fails = 0;
@@ -967,7 +1034,7 @@ export default {
       function onRecError(err) {
         if (!isLive() || engine !== 'ai') return;
         if (err === 'permission') micPerm = 'denied';
-        tell(err === 'permission' ? micMsg('permission') : micMsg('error') + ' — سيُستخدم الوضع الفوري');
+        tell(err === 'permission' ? micMsg('permission') : micMsg('error') + ' — ستُستخدم الطريقة السريعة');
         switchToDevice(err !== 'permission');
       }
 
@@ -1072,7 +1139,7 @@ export default {
           qe.start(s, from, to, {
             onVerdicts: w => { if (isLive() && !finished) applyQuran(w); },
             onIssue: i => { if (isLive() && !finished) onQuranIssue(i); },
-            onError: () => fallback('توقف المحرك القرآني — تحوّلنا إلى الفوري'),
+            onError: () => fallback('توقف محرك الجهاز — تحوّلنا إلى السريع'),
             onSlow: () => { if (isLive() && !finished) tell('الجهاز أبطأ من المحرك، قد تتأخر الكلمات قليلاً'); }
           });
           activeEngine = qe;
@@ -1081,7 +1148,7 @@ export default {
           setStatus('أسمعك… اقرأ الآن');
         } catch (e) {
           starting = false; ms.update();
-          await fallback('تعذّر تشغيل المحرك القرآني — سيُستخدم الفوري');
+          await fallback('تعذّر تشغيل محرك الجهاز — سيُستخدم السريع');
           return;
         }
         starting = false; ms.update();
@@ -1293,6 +1360,7 @@ export default {
       const isLive = () => alive && gen === myGen;
       const sard = kind === 'sard';
       lastFree = kind;
+      awake.on();
       if (!(engineSupported() && await engineCached())) { if (isLive()) { if (auto) toast('حمّل المحرك القرآني أولاً (مرة واحدة)'); showSetup(); } return; }
       if (!isLive()) return;
       let showText = hiddenArg === null ? loadFlag(TEXT_KEY, false) : !hiddenArg;

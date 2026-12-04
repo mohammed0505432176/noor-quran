@@ -37,7 +37,9 @@ public class NoorSpeechPlugin extends Plugin {
     private SpeechRecognizer rec;
     private boolean active = false;
     private int seg = 0;
-    private int errorsInRow = 0;
+    private int errorsInRow = 0;          // real failures in a row (silence never counts)
+    private long quietSince = 0;          // start of the current silence (0 = speech heard since the last check)
+    private static final long IDLE_MS = 10 * 60 * 1000;   // stop only after 10 minutes with no speech at all
     private String lang = "ar-SA";
     private int maxResults = 3;
     private long lastLevel = 0;
@@ -71,6 +73,7 @@ public class NoorSpeechPlugin extends Plugin {
                 try {
                     active = true;
                     errorsInRow = 0;
+                    quietSince = 0;
                     if (rec == null) create();
                     startSegment();
                     call.resolve();
@@ -217,12 +220,15 @@ public class NoorSpeechPlugin extends Plugin {
 
         @Override
         public void onPartialResults(Bundle partialResults) {
+            errorsInRow = 0;
+            quietSince = 0;
             emit("partial", partialResults);
         }
 
         @Override
         public void onResults(Bundle results) {
             errorsInRow = 0;
+            quietSince = 0;
             emit("final", results);
             if (active) startSegment();          // immediately, no gap
         }
@@ -242,6 +248,22 @@ public class NoorSpeechPlugin extends Plugin {
                 state("stopped");
                 return;
             }
+            // a pause to recall is not an error: keep listening (with a small gap, so silence does not spin the recognizer)
+            if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                long now = System.currentTimeMillis();
+                if (quietSince == 0) quietSince = now;
+                if (now - quietSince > IDLE_MS) {
+                    active = false;
+                    JSObject r = new JSObject();
+                    r.put("code", "idle");
+                    r.put("fatal", true);
+                    notifyListeners("error", r);
+                    state("stopped");
+                    return;
+                }
+                later(250);
+                return;
+            }
             errorsInRow++;
             if (errorsInRow > 12) {
                 active = false;
@@ -253,10 +275,6 @@ public class NoorSpeechPlugin extends Plugin {
                 return;
             }
             switch (error) {
-                case SpeechRecognizer.ERROR_NO_MATCH:
-                case SpeechRecognizer.ERROR_SPEECH_TIMEOUT:
-                    startSegment();              // silence: keep listening right away
-                    break;
                 case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
                     try { rec.cancel(); } catch (Exception e) { /* ignore */ }
                     later(120);

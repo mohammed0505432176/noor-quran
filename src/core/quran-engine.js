@@ -23,6 +23,31 @@ const CACHE = 'noor-models-v1';
 const PAGES = 'https://mohammed0505432176.github.io/noor-quran/';
 const FILES = { model: 'models/zipformer_a0w_ep1_a05.int8.onnx', corpus: 'models/zipformer_quran.json' };
 export const ENGINE_MB = 72;
+// exact byte sizes of the published files: a cached copy of any other size is broken and is fetched again
+export const SIZES = { model: 69246033, corpus: 5453439 };
+const TYPE = k => (k === 'corpus' ? 'application/json' : 'application/octet-stream');
+
+/**
+ * Is the cached copy of FILES[k] complete? Entries saved by this version carry their size in X-Noor-Size.
+ * Older entries (saved when a 98% download was accepted) are measured once: a wrong size is deleted,
+ * a right one is re-saved with the header so the check stays cheap. Never throws.
+ */
+export async function cachedOk(cache, path, size, type = 'application/octet-stream') {
+  try {
+    const r = await cache.match(path);
+    if (!r) return false;
+    const h = r.headers.get('X-Noor-Size');
+    if (h !== null) {
+      if (Number(h) === size) return true;
+      await cache.delete(path);
+      return false;
+    }
+    const b = await r.blob();
+    if (b.size !== size) { await cache.delete(path); return false; }
+    try { await cache.put(path, new Response(b, { headers: { 'Content-Type': type, 'X-Noor-Size': String(size) } })); } catch (e) { /* the copy is fine either way */ }
+    return true;
+  } catch (e) { return false; }
+}
 
 // on the web app (served from GitHub Pages) the files are same-origin; the APK fetches them from Pages (CORS *)
 const base = () => (!isNative() && typeof location !== 'undefined' && location.origin + '/' === new URL(PAGES).origin + '/' ? import.meta.env.BASE_URL : PAGES);
@@ -82,7 +107,7 @@ export async function engineCached() {
   if (!engineSupported()) return false;
   try {
     const c = await caches.open(CACHE);
-    for (const k of Object.keys(FILES)) if (!(await c.match(FILES[k]))) return false;
+    for (const k of Object.keys(FILES)) if (!(await cachedOk(c, FILES[k], SIZES[k], TYPE(k)))) return false;
     return true;
   } catch (e) { return false; }
 }
@@ -104,7 +129,7 @@ let partial = null;   // { k, parts: Uint8Array[], got }
 async function doDownload(onProgress) {
   const reason = unsupportedReason();
   if (reason) throw engineErr(reason);
-  const sizes = { model: 69246033, corpus: 5453439 };
+  const sizes = SIZES;
   const total = sizes.model + sizes.corpus;
   try {   // refuse early when the browser says there is clearly no room (the estimate is optional and may be absent)
     const est = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null;
@@ -114,7 +139,7 @@ async function doDownload(onProgress) {
   try { c = await caches.open(CACHE); } catch (e) { throw engineErr('cache', e); }
   let done = 0;
   for (const k of Object.keys(FILES)) {
-    if (await c.match(FILES[k])) { done += sizes[k]; onProgress(done / total); continue; }
+    if (await cachedOk(c, FILES[k], sizes[k], TYPE(k))) { done += sizes[k]; onProgress(done / total); continue; }
     if (!partial || partial.k !== k) partial = { k, parts: [], got: 0 };
     const p = partial;
     let res = null;
@@ -135,9 +160,10 @@ async function doDownload(onProgress) {
       }
     } catch (e) { throw engineErr('network', e); }     // bytes already read stay in `partial` for the retry
     // a truncated download must never be cached as the model (the bytes are kept: the retry fetches only the rest)
-    if (p.got < sizes[k] * 0.98) throw engineErr('incomplete');
+    // only the exact size is the published file: fewer bytes = cut short (the retry fetches the rest), more = corrupt (start over)
+    if (p.got !== sizes[k]) { if (p.got > sizes[k]) partial = null; throw engineErr('incomplete'); }
     try {
-      await c.put(FILES[k], new Response(new Blob(p.parts), { headers: { 'Content-Type': k === 'corpus' ? 'application/json' : 'application/octet-stream' } }));
+      await c.put(FILES[k], new Response(new Blob(p.parts), { headers: { 'Content-Type': TYPE(k), 'X-Noor-Size': String(sizes[k]) } }));
     } catch (e) { partial = null; throw engineErr(classifyEngineError(e).code, e); }
     partial = null;
     done += sizes[k];

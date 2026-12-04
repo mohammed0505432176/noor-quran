@@ -1,5 +1,5 @@
 // Home dashboard.
-import { S, today, dayStat, streak, level, totalRead, dueReviews } from '../core/store.js';
+import { S, dayStat, streak, totalRead, dueReviews } from '../core/store.js';
 import { loadQuran, surahName, ayah, ayahCount, SURAH_COUNT } from '../core/quran.js';
 import { pageOf } from '../core/pages.js';
 import { ayahOfDay } from '../core/ayah-of-day.js';
@@ -20,22 +20,6 @@ function dateLine() {
   return [hj, gr].filter(Boolean).join(' · ');
 }
 
-function ring(done, goal) {
-  const pct = Math.min(1, goal > 0 ? done / goal : 0);
-  const r = 40, c = 2 * Math.PI * r;
-  return `<div class="ring" style="position:relative;width:96px;height:96px;flex:none">
-    <svg width="96" height="96" viewBox="0 0 96 96" aria-hidden="true">
-      <circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--surface-3)" stroke-width="8"/>
-      <circle cx="48" cy="48" r="${r}" fill="none" stroke="var(--gold)" stroke-width="8" stroke-linecap="round"
-        stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - pct)).toFixed(1)}" transform="rotate(-90 48 48)"
-        style="filter:drop-shadow(0 0 5px var(--gold-glow));transition:stroke-dashoffset .8s ease"/>
-    </svg>
-    <div class="ring-label" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;line-height:1.2">
-      <b style="font-size:1.35rem">${N(done)}</b><span class="muted small">من ${N(goal)}</span>
-    </div>
-  </div>`;
-}
-
 /** The ayah of today (core/ayah-of-day.js). */
 const ayahOfToday = () => ayahOfDay(new Date(), ayahCount, SURAH_COUNT);
 
@@ -52,7 +36,6 @@ export default {
     const timers = [];
     const done = dayStat(0).a;
     const goal = S.settings.goal || 10;
-    const lv = level();
     const due = dueReviews();
     const last = S.last;
 
@@ -61,18 +44,26 @@ export default {
     let ad = null;
     try { ad = ayahOfToday(); } catch (e) { ad = null; }
 
-    let pg = '';
-    try { if (last && last.s) pg = `صفحة ${N(pageOf(last.s, last.a))}`; } catch (e) { pg = ''; }
-    const continueCard = last && last.s
-      ? `<button class="card hm-continue" data-go="mushaf/${last.s}?a=${last.a}">
-          <span class="hm-ic" style="--t:var(--tint-a)">${icon('book', 24)}</span>
-          <span class="hm-grow"><span class="muted small">تابع القراءة</span><b class="hm-big">سورة ${esc(surahName(last.s))}</b>
-            <span class="muted small">آية ${N(last.a)}${pg ? ' · ' + pg : ''}</span></span>
-          <span class="hm-go">${icon('back', 20)}</span></button>`
-      : `<button class="card hm-continue" data-go="mushaf/1">
-          <span class="hm-ic" style="--t:var(--tint-a)">${icon('book', 24)}</span>
-          <span class="hm-grow"><span class="muted small">ورد اليوم</span><b class="hm-big">ابدأ القراءة</b><span class="muted small">من سورة الفاتحة</span></span>
-          <span class="hm-go">${icon('back', 20)}</span></button>`;
+    // ONE primary card: next step = due reviews > last position > start with ayah of the day
+    let cardMsg, cardBtn, cardGo;
+    if (due.length) {
+      cardMsg = `لديك ${N(due.length)} مقاطع للمراجعة`; cardBtn = 'ابدأ المراجعة'; cardGo = 'review';
+    } else if (last && last.s) {
+      let pg = '';
+      try { pg = `صفحة ${N(pageOf(last.s, last.a))}`; } catch (e) { pg = ''; }
+      cardMsg = `تابع من حيث توقفت: سورة ${surahName(last.s)}، آية ${N(last.a)}${pg ? ' · ' + pg : ''}`; cardBtn = 'تابع'; cardGo = `mushaf/${last.s}?a=${last.a}`;
+    } else {
+      cardMsg = 'ابدأ بآية اليوم'; cardBtn = 'ابدأ'; cardGo = ad ? `mushaf/${ad.s}?a=${ad.a}` : 'mushaf/1';
+    }
+    const goalLine = done > 0
+      ? `<span class="hm-goal-t">هدف اليوم: ${N(Math.min(done, goal))} من ${N(goal)} آيات</span>`
+      : `<span class="hm-goal-t">هدف اليوم: ابدأ بآية</span>`;
+    const pct = Math.round(Math.min(1, goal > 0 ? done / goal : 0) * 100);
+    const wirdCard = `<section class="card hm-wird" aria-label="وردك اليوم">
+      <div class="hm-wird-h">وردك اليوم</div>
+      <p class="hm-wird-msg">${esc(cardMsg)}</p>
+      <div class="hm-goal-line">${goalLine}<div class="progress" role="progressbar" aria-label="هدف اليوم" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div></div>
+      <button class="btn hm-wird-btn" data-go="${esc(cardGo)}">${esc(cardBtn)}</button></section>`;
 
     // latest 3 bookmarks (real data only: S.bookmarks); the row is omitted when there are none
     let bmRow = '';
@@ -94,40 +85,38 @@ export default {
         <button class="btn sm ghost" data-go="ai?s=${ad.s}&a=${ad.a}">${icon('spark', 18)} تفسير بالذكاء</button>
       </div></div>` : '';
 
-    const quick = [['recite', 'mic', 'التسميع', 'a'], ['ai', 'spark', 'المساعد الذكي', 'e'], ['azkar', 'hands', 'الأذكار', 'b'], ['train', 'trophy', 'مركز التدريب', 'd'], ['tasbeeh', 'beads', 'المسبحة', 'c'], ['qibla', 'compass', 'القبلة', 'a']]
-      .map(([r, ic, t, c]) => `<button class="hm-quick" data-go="${r}"><span class="hm-ic" style="--t:var(--tint-${c})">${icon(ic, 24)}</span><span class="hm-quick-t">${t}</span></button>`).join('');
+    let open = false;
+    try { open = localStorage.getItem('hm-more-open') === '1'; } catch (e) { open = false; }
 
     el.innerHTML = `
       <header class="hm-head"><div><div class="hm-date muted small">${esc(dateLine())}</div><h1 class="page-title">${esc(greeting())}</h1></div></header>
       <div class="card hero hm-prayer"><div id="prayer-box"></div></div>
-      ${continueCard}
-      ${bmRow}
-      <div class="card hm-goal"><div class="row" style="align-items:center;gap:16px;flex-wrap:nowrap">
-          ${ring(done, goal)}
-          <div style="flex:1;min-width:0">
-            <div class="muted small">ورد اليوم</div>
-            <div class="gold" style="font-family:var(--font-display);font-size:1.3rem">${esc(lv.name)}</div>
-            <div class="progress" style="margin-top:8px" aria-label="التقدم للمستوى التالي"><i style="width:${Math.round(lv.progress * 100)}%"></i></div>
-            <div class="muted small">${lv.toNext ? `${N(lv.toNext)} نقطة للمستوى التالي` : 'أعلى مستوى'}</div>
+      ${wirdCard}
+      <details class="hm-more mt" id="hm-more"${open ? ' open' : ''}>
+        <summary>المزيد</summary>
+        <div class="hm-more-body">
+          ${adCard}
+          ${bmRow}
+          <div class="grid-3">
+            <div class="stat"><b>${icon('fire', 20)} ${N(streak())}</b><span>أيام متتالية</span></div>
+            <div class="stat"><b>${N(totalRead())}</b><span>آية مقروءة</span></div>
+            <div class="stat"><b>${N(S.rec.length)}</b><span>تسميع</span></div>
           </div>
-      </div></div>
-      ${adCard}
-      <div class="grid-3">
-        <div class="stat"><b>${icon('fire', 20)} ${N(streak())}</b><span>أيام متتالية</span></div>
-        <div class="stat"><b>${N(totalRead())}</b><span>آية مقروءة</span></div>
-        <div class="stat"><b>${N(S.rec.length)}</b><span>تسميع</span></div>
-      </div>
-      ${due.length ? `<div class="card tight mt" data-go="review" style="cursor:pointer"><div class="row" style="align-items:center;flex-wrap:nowrap"><span class="hm-ic sm" style="--t:var(--tint-e)">${icon('brain', 20)}</span><div style="flex:1"><b>لديك ${N(due.length)} مقاطع للمراجعة اليوم</b><div class="muted small">المراجعة المنتظمة تثبّت الحفظ</div></div></div></div>` : ''}
-      <div id="fam-box"></div>
-      <div class="section-title">اختصارات</div>
-      <div class="grid-3 hm-quick-grid">${quick}</div>
-      <button class="k-entry mt" data-go="kids"><span class="k-entry-art"><img class="k-art" src="${import.meta.env.BASE_URL}kids/photo/mascot.webp" alt="طفل يبتسم ويحمل نجمة"></span>
-          <span style="flex:1"><b>ركن الأطفال ✨</b><small>تعلّم ممتع بالصوت والنجوم</small></span></button>`;
+          <div id="fam-box"></div>
+          <button class="k-entry mt" data-go="kids"><span class="k-entry-art"><img class="k-art" src="${import.meta.env.BASE_URL}kids/photo/mascot.webp" alt="طفل يبتسم ويحمل نجمة"></span>
+              <span style="flex:1"><b>ركن الأطفال ✨</b><small>تعلّم ممتع بالصوت والنجوم</small></span></button>
+        </div>
+      </details>`;
+
+    const more = el.querySelector('#hm-more');
+    if (more) more.addEventListener('toggle', () => {
+      try { localStorage.setItem('hm-more-open', more.open ? '1' : '0'); } catch (e) { /* storage blocked */ }
+    });
 
     // Next prayer (lazy)
     const box = el.querySelector('#prayer-box');
     const fallback = () => {
-      if (box) box.innerHTML = `<div class="hm-pr"><span class="hm-ic" style="--t:var(--tint-b)">${icon('mosque', 24)}</span><div class="hm-grow"><div class="muted small">مواقيت الصلاة</div><b class="hm-big">الصلاة القادمة</b></div><button class="btn sm" data-go="prayer">فعّل المواقيت</button></div>`;
+      if (box) box.innerHTML = `<div class="hm-pr" data-go="prayer" style="cursor:pointer"><span class="hm-ic sm" style="--t:var(--tint-b)">${icon('mosque', 20)}</span><b class="hm-grow">مواقيت الصلاة</b><span class="muted">فعّل المواقيت</span></div>`;
     };
     try {
       const p = await import('../core/prayer.js');
@@ -136,9 +125,9 @@ export default {
       if (!cfg.known) fallback();
       else {
         const np = p.nextPrayer(new Date(), cfg);
-        box.innerHTML = `<div class="hm-pr" data-go="prayer" style="cursor:pointer"><span class="hm-ic" style="--t:var(--tint-b)">${icon('mosque', 24)}</span>
-          <div class="hm-grow"><div class="muted small">الصلاة القادمة</div><b class="hm-big">${esc(np.name)}</b><span class="muted small">${esc(p.formatTime(np.time))}</span></div>
-          <div class="hm-cd-wrap"><span class="muted small">متبقي</span><b class="hm-cd gold" id="cd" dir="ltr">--:--:--</b></div></div>`;
+        box.innerHTML = `<div class="hm-pr" data-go="prayer" style="cursor:pointer"><span class="hm-ic sm" style="--t:var(--tint-b)">${icon('mosque', 20)}</span>
+          <b class="hm-grow">${esc(np.name)} <span class="muted hm-pr-t">${esc(p.formatTime(np.time))}</span></b>
+          <b class="hm-cd gold" id="cd" dir="ltr">--:--:--</b></div>`;
         const cd = box.querySelector('#cd');
         const tick = () => {
           const ms = np.time - Date.now();
