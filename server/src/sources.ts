@@ -124,8 +124,9 @@ export function makeGrounding(q: Query) {
       const key = h.book + "#" + h.num;
       if (seenH.has(key)) continue;
       seenH.add(key);
-      out.push({ id: "", kind: "hadith", book: h.book, num: h.num, grade: h.grade, grader: h.grader, ref: `${h.book}، رقم ${h.num}`, text: excerpt(h.text, 900) });
-      if (seenH.size >= 4) break;
+      // bounded: the free tiers allow about 8k tokens a minute, and the matn is what matters
+      out.push({ id: "", kind: "hadith", book: h.book, num: h.num, grade: h.grade, grader: h.grader, ref: `${h.book}، رقم ${h.num}`, text: excerpt(h.text, 600) });
+      if (seenH.size >= 3) break;
     }
     let qi = 0, hi = 0;
     for (const s of out) s.id = s.kind === "quran" ? `ق${++qi}` : `ح${++hi}`;
@@ -144,7 +145,7 @@ ${lines.length ? lines.join("\n\n") : "لا توجد مصادر مطابقة ل�
 1. لا تذكر آية إلا إذا كانت في المصادر المرفقة، وانقلها حرفياً بين ﴿ ﴾ ثم ضع رمزها مثل [ق1].
 2. لا تذكر حديثاً إلا إذا كان في المصادر المرفقة، وانقل موضع الشاهد منه حرفياً بين « » ثم ضع رمزه مثل [ح1] واذكر مصدره ودرجته.
 3. اشرح معاني الآيات بالاعتماد على التفسير الميسر المرفق فقط، وانسب الشرح إليه.
-4. إذا لم تكفِ المصادر المرفقة للإجابة فقل بوضوح: «لم أجد في المصادر الموثقة المتاحة لي نصاً في هذه المسألة»، وانصح بسؤال أهل العلم. لا تكمل من ذاكرتك ولا تخمّن.
+4. اقرأ المصادر كلها جيداً قبل الحكم بعدم وجود جواب: كثيراً ما يأتي موضع الشاهد في الحديث بعد الإسناد. فإن لم تكفِ فعلاً فقل بوضوح إنك لم تجد في المصادر الموثقة المتاحة نصاً في هذه المسألة (بلا علامات اقتباس)، وانصح بسؤال أهل العلم. لا تكمل من ذاكرتك ولا تخمّن.
 5. لا تنسب إلى الله أو إلى النبي ﷺ أو إلى الصحابة أو العلماء أي قول ليس في المصادر المرفقة.
 6. لا تُفتِ في المسائل الفقهية الخلافية؛ اعرض ما في المصادر وانصح بسؤال عالم ثقة.
 7. إن كانت بعض المصادر غير متصلة بالسؤال فتجاهلها ولا تذكرها.
@@ -156,7 +157,14 @@ ${lines.length ? lines.join("\n\n") : "لا توجد مصادر مطابقة ل�
     const corpus = await loadMushaf();
     const inQuran = (t: string) => { const p = " " + plain(t) + " "; return p.trim().length > 0 && corpus.some((c) => c.includes(p)); };
     const known = sources.map((s) => plain(s.kind === "quran" ? s.text + " " + s.tafsir : s.text));
-    const inSources = (t: string) => { const p = plain(t); return known.some((k) => k.includes(p)); };
+    const bags = known.map((k) => new Set(k.split(" ")));
+    // verbatim, or a faithful quote: nearly every word of it is in one and the same source (word order may differ)
+    const inSources = (t: string) => {
+      const p = plain(t);
+      if (known.some((k) => k.includes(p))) return true;
+      const words = p.split(" ").filter((w) => w.length >= 2);
+      return words.length > 0 && bags.some((b) => words.filter((w) => b.has(w)).length / words.length >= 0.85);
+    };
     let removed = 0, flagged = 0;
     let text = answer.replace(/﴿([^﴾]{2,1500})﴾/g, (all, body: string) => {
       const parts = body.split(/[۝\d٠-٩()]+/).map((x) => x.trim()).filter((x) => plain(x).length > 0);
@@ -165,11 +173,12 @@ ${lines.length ? lines.join("\n\n") : "لا توجد مصادر مطابقة ل�
       return "﴿…﴾ (حُذف اقتباس لم يطابق نص المصحف)";
     });
     text = text.replace(/«([^»]{2,1500})»/g, (all, body: string) => {
-      if (plain(body).split(" ").length < 4) return all;
+      if (plain(body).split(" ").length < 4 || /لم اجد/.test(plain(body))) return all;
       if (inSources(body) || inQuran(body)) return all;
       flagged++;
       return all + " ⚠️(لم يُعثر على هذا اللفظ في المصادر الموثقة المرفقة)";
     });
+    text = text.replace(/[【〔［]\s*((?:ق|ح)\d{1,2})\s*[】〕］]/g, "[$1]"); // models sometimes use full-width brackets for the tags
     const ids = new Set(sources.map((s) => s.id));
     text = text.replace(/\[((?:ق|ح)\d{1,2})\]/g, (all, id: string) => (ids.has(id) ? all : ""));
     return { text, changed: text !== answer, removed, flagged };
